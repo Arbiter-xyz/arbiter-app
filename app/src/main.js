@@ -29,6 +29,7 @@ initErrorReporting('main');
 initSessionReplay({ page: 'main' });
 
 import { BACKEND_URL, HORIZON_URL } from './config.js';
+import { checkBackendVersion } from './versionCheck.js';
 const USDC_ASSET_CODE = import.meta.env.VITE_USDC_ASSET_CODE || 'USDC';
 const USDC_ASSET_ISSUER = import.meta.env.VITE_USDC_ASSET_ISSUER || 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 
@@ -150,52 +151,31 @@ function log(message, options) {
 // forgiving, so this informs rather than gates: a mismatch never blocks
 // app usage.
 
-function showVersionMismatchNotice(reportedVersion) {
+// The compare logic lives in versionCheck.js (#628) so dashboard.js can share it.
+function showVersionMismatchNotice({ expected, reported }) {
   const banner = document.createElement('div');
   banner.id = 'backend-version-notice';
+  banner.className = 'backend-version-notice';
   banner.setAttribute('role', 'status');
-  banner.style.cssText = [
-    'position:fixed',
-    'top:0',
-    'left:0',
-    'right:0',
-    'z-index:9999',
-    'padding:8px 12px',
-    'background:#7a1f1f',
-    'color:#fff',
-    'font:13px/1.4 system-ui,sans-serif',
-    'text-align:center',
-  ].join(';');
   banner.textContent =
-    `Backend API version mismatch: this app expects v${COMPATIBLE_BACKEND_VERSION}, ` +
-    `but the backend reports v${reportedVersion}. Some features may not work as expected.`;
+    `Backend API version mismatch: this app expects v${expected}, ` +
+    `but the backend reports v${reported}. Some features may not work as expected.`;
   document.body.prepend(banner);
-}
-
-async function checkBackendVersion() {
-  try {
-    const res = await fetch(`${BACKEND_URL}/health`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    const reportedVersion = data.apiVersion ?? data.version;
-    if (reportedVersion == null) {
-      // Backend predates the /health version field; nothing to compare.
-      return;
-    }
-    if (String(reportedVersion) !== String(COMPATIBLE_BACKEND_VERSION)) {
-      showVersionMismatchNotice(reportedVersion);
-      log(`Backend API version mismatch: expected v${COMPATIBLE_BACKEND_VERSION}, got v${reportedVersion}`);
-    }
-  } catch (err) {
-    // Backend unreachable or malformed: don't block or alarm the user here;
-    // the existing request paths already surface connectivity problems.
-  }
+  log(`Backend API version mismatch: expected v${expected}, got v${reported}`);
 }
 
 // Run exactly once on startup (issue #150). Fire-and-forget: the check is
 // best-effort and never blocks app usage, and a mismatch only shows the
-// non-blocking banner above.
-checkBackendVersion();
+// non-blocking banner above. Wrapped in an async fn so reading the
+// COMPATIBLE_BACKEND_VERSION define can't throw during module evaluation.
+async function runBackendVersionCheck() {
+  await checkBackendVersion({
+    backendUrl: BACKEND_URL,
+    expected: COMPATIBLE_BACKEND_VERSION,
+    onMismatch: showVersionMismatchNotice,
+  });
+}
+runBackendVersionCheck();
 
 function showPanel(name) {
   for (const key of ['connect', 'onboard', 'online']) {
