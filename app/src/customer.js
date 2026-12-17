@@ -41,6 +41,12 @@ const el = {
   creditBalance: document.getElementById('credit-balance'),
   creditBalanceStroops: document.getElementById('credit-balance-stroops'),
   btnTopUp: document.getElementById('btn-top-up'),
+  btnRotateKey: document.getElementById('btn-rotate-key'),
+  rotateKeyStatus: document.getElementById('rotate-key-status'),
+  rotatedKeyRow: document.getElementById('rotated-key-row'),
+  rotatedKey: document.getElementById('rotated-key-input'),
+  btnRotatedKeyCopy: document.getElementById('btn-rotated-key-copy'),
+  rotatedKeyCopyStatus: document.getElementById('rotated-key-copy-status'),
   webhookForm: document.getElementById('form-webhook'),
   webhookInput: document.getElementById('webhook-url-input'),
   btnWebhookSave: document.getElementById('btn-webhook-save'),
@@ -202,9 +208,50 @@ el.btnWebhookSecretCopy.addEventListener('click', async () => {
   }
 });
 
+// #608: rotating replaces the key server-side, so the old one stops working
+// at once. The new key is shown here once and kept only in sessionStorage.
+async function rotateKey() {
+  if (el.btnRotateKey.disabled) return;
+  if (!window.confirm('Rotate your API key? The current key stops working immediately. Update any integration that uses it.')) return;
+  el.btnRotateKey.disabled = true;
+  try {
+    const { apiKey } = await fetchCustomer('/billing/account/rotate-key', { method: 'POST' });
+    if (!apiKey) throw new Error('backend returned no new key');
+    // Reveal before storing, so the new key stays visible even if storage is blocked.
+    el.rotatedKey.value = apiKey;
+    el.rotatedKeyRow.hidden = false;
+    el.rotatedKeyCopyStatus.textContent = '';
+    const stored = safeSet(KEY_STORAGE, apiKey, 'session');
+    el.rotateKeyStatus.textContent = stored
+      ? 'Key rotated. Copy the new key now — it will not be shown again. The old key no longer works.'
+      : "Key rotated, but this browser couldn't keep the new key. Copy it now — you'll need it to sign in again.";
+    log('API key rotated.');
+  } catch (err) {
+    if (err.message !== 'unauthorized') el.rotateKeyStatus.textContent = `Could not rotate key: ${err.message}`;
+  } finally {
+    el.btnRotateKey.disabled = false;
+  }
+}
+
+el.btnRotateKey.addEventListener('click', rotateKey);
+
+el.btnRotatedKeyCopy.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(el.rotatedKey.value);
+    el.rotatedKeyCopyStatus.textContent = 'API key copied.';
+  } catch (err) {
+    el.rotatedKey.focus();
+    el.rotatedKey.select();
+    el.rotatedKeyCopyStatus.textContent = `Could not copy: ${err.message}. Select and copy the key manually.`;
+  }
+});
+
 el.btnLogout.addEventListener('click', () => {
   safeRemove(KEY_STORAGE, 'session');
   el.keyInput.value = '';
+  el.rotatedKey.value = '';
+  el.rotatedKeyRow.hidden = true;
+  el.rotateKeyStatus.textContent = '';
   showLogin();
 });
 

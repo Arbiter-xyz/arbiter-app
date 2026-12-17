@@ -58,6 +58,22 @@
           <button id="btn-top-up">Top up</button>
         </div>
 
+        <section id="panel-rotate-key" class="panel" style="margin-top: 1.25rem">
+          <h2>API key</h2>
+          <p class="muted small">
+            Leaked or lost your key? Rotate it to get a new one. The current key stops working
+            immediately.
+          </p>
+          <button id="btn-rotate-key" class="secondary" type="button">Rotate key</button>
+          <p id="rotate-key-status" class="muted small" role="status" aria-live="polite"></p>
+          <div id="rotated-key-row" class="row" hidden>
+            <label for="rotated-key-input" class="sr-only">New API key</label>
+            <input id="rotated-key-input" type="text" readonly aria-label="New API key" style="flex: 1; padding: 0.5rem 0.7rem; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--fg)" />
+            <button id="btn-rotated-key-copy" class="secondary" type="button">Copy key</button>
+          </div>
+          <p id="rotated-key-copy-status" class="muted small" role="status" aria-live="polite"></p>
+        </section>
+
         <section id="panel-webhook" class="panel" style="margin-top: 1.25rem">
           <h2>Webhook</h2>
           <p class="muted small">
