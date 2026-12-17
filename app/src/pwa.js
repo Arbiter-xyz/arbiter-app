@@ -9,7 +9,8 @@
 import { t } from './i18n.js';
 import { webPushSupported } from './platform.js';
 
-const ANSWER_QUEUE_SYNC_TAG = 'answer-queue'; // must match ANSWER_SYNC_TAG in public/sw.js
+export const ANSWER_QUEUE_SYNC_TAG = 'answer-queue'; // must match ANSWER_SYNC_TAG in public/sw.js
+export const RETRY_ANSWER_QUEUE_MESSAGE = 'RETRY_ANSWER_QUEUE';
 
 let deferredPrompt = null;
 
@@ -21,7 +22,7 @@ async function requestAnswerQueueSync() {
       await reg.sync.register(ANSWER_QUEUE_SYNC_TAG);
     } else if (reg.active) {
       // No Background Sync support: nudge the SW to flush now that we're online.
-      reg.active.postMessage({ type: 'RETRY_ANSWER_QUEUE' }); // the message sw.js listens for
+      reg.active.postMessage({ type: RETRY_ANSWER_QUEUE_MESSAGE }); // the message sw.js listens for
     }
   } catch {
     // non-fatal: the queue will be retried on the next online event
