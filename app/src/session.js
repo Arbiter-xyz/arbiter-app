@@ -39,6 +39,7 @@ export async function ensureSession({
   const { signedTxXdr } = await activeWallet.signTransaction(xdr, {
     address,
     networkPassphrase: Networks.TESTNET,
+    purpose: 'session',
   });
 
   const sessionRes = await fetch(`${BACKEND_URL}/${role}/${address}/session`, {
