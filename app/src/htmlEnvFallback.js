@@ -1,12 +1,6 @@
-export const DEFAULT_BACKEND_URL = 'http://localhost:4000';
+import { DEFAULT_BACKEND_URL, resolveBackendUrl } from './config.js';
 
-/**
- * Resolves the backend origin URL from Vite env or process.env, falling back
- * to http://localhost:4000 (matching runtime JS client defaults).
- */
-export function resolveBackendUrl(env = {}, processEnv = {}) {
-  return env.VITE_BACKEND_URL || processEnv.VITE_BACKEND_URL || DEFAULT_BACKEND_URL;
-}
+export { DEFAULT_BACKEND_URL, resolveBackendUrl };
 
 /**
  * Safely replaces %VITE_BACKEND_URL% in HTML content with the resolved backend URL.

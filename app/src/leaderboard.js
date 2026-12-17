@@ -6,7 +6,7 @@ import { truncateAddress, formatRatio, workerProfileUrl } from './format.js';
 // three divergent formatUsdc implementations.
 import { formatUsdc } from './i18n.js';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { BACKEND_URL } from './config.js';
 
 // Built with createElement/textContent, not innerHTML — workerId is
 // whatever a caller passed as GET /app/events's ?worker= param (no auth
