@@ -42,7 +42,7 @@ async function sep10Auth(anchorConfig, address, wallet, networkPassphrase) {
   if (!challengeRes.ok) throw new Error(`anchor rejected the SEP-10 challenge request (${challengeRes.status})`);
   const { transaction } = await challengeRes.json();
 
-  const { signedTxXdr } = await wallet.signTransaction(transaction, { address, networkPassphrase });
+  const { signedTxXdr } = await wallet.signTransaction(transaction, { address, networkPassphrase, purpose: 'sep10' });
 
   const verifyRes = await fetch(anchorConfig.webAuthEndpoint, {
     method: 'POST',

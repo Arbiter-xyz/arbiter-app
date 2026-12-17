@@ -576,6 +576,7 @@ el.btnOnboard.addEventListener('click', async () => {
     const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
       address: state.address,
       networkPassphrase: Networks.TESTNET,
+      purpose: 'onboard',
     });
 
     log('Submitting sponsored onboarding transaction…');
@@ -637,6 +638,7 @@ async function ensureSession() {
   const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
     address: state.address,
     networkPassphrase: Networks.TESTNET,
+    purpose: 'session',
   });
 
   const sessionRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session`, {
@@ -972,6 +974,7 @@ el.btnWithdraw.addEventListener('click', async () => {
     const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
       address: state.address,
       networkPassphrase: Networks.TESTNET,
+      purpose: 'withdraw',
     });
     const res = await fetch(`${BACKEND_URL}/sponsor/withdraw`, {
       method: 'POST',
@@ -1007,6 +1010,7 @@ async function autoRelayWithdrawal({ amount, beneficiary, memo }) {
   const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
     address: state.address,
     networkPassphrase: Networks.TESTNET,
+    purpose: 'withdraw',
   });
   const token = await ensureSession();
   const res = await fetch(`${BACKEND_URL}/sponsor/withdraw`, {
@@ -1045,6 +1049,7 @@ el.stakeForm.addEventListener('submit', async (evt) => {
     const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
       address: state.address,
       networkPassphrase: Networks.TESTNET,
+      purpose: 'stake',
     });
     const res = await fetch(`${BACKEND_URL}/sponsor/stake`, {
       method: 'POST',
