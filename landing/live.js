@@ -133,6 +133,8 @@
   let clockOffset = 0; // serverTime - clientTime, from each event
   let es = null;
   let retryMs = 1000;
+  const MAX_SURGE_RETRIES = 5;
+  let surgeFailures = 0;
 
   function nowServer() {
     return Date.now() + clockOffset;
@@ -213,6 +215,7 @@
     es = new EventSource(`${API_BASE}/pricing/surge/stream`);
     es.addEventListener("open", () => {
       retryMs = 1000;
+      surgeFailures = 0;
       surgeStatus.textContent = "Live";
     });
     es.addEventListener("message", (evt) => {
@@ -223,9 +226,16 @@
       }
     });
     es.addEventListener("error", () => {
+      es.close();
+      surgeFailures += 1;
+      // Stop after a few failed attempts so a missing or down endpoint does
+      // not turn into an endless reconnect loop. The chart stays hidden.
+      if (surgeFailures > MAX_SURGE_RETRIES) {
+        surgeStatus.textContent = "Unavailable";
+        return;
+      }
       markGap();
       surgeStatus.textContent = "Reconnecting…";
-      es.close();
       setTimeout(connect, retryMs);
       retryMs = Math.min(retryMs * 2, 30000);
       draw();
