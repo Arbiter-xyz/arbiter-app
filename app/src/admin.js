@@ -3,9 +3,18 @@ import { safeGet, safeSet, safeRemove } from './storage.js';
 import { snapshotViews } from './viewReset.js';
 
 import { BACKEND_URL } from './config.js';
-const TOKEN_KEY = 'arbiter-admin-token';
+import { ADMIN_TOKEN_KEY, createAdminClient } from './adminApi.js';
 const DENSITY_KEY = 'arbiter-admin-density';
 const LAYOUT_KEY = 'arbiter-admin-layout';
+
+const { fetchAdmin, getToken, setToken, clearToken } = createAdminClient({
+  backendUrl: BACKEND_URL,
+  onUnauthorized: () => {
+    loaded.clear();
+    restoreViews(); // #453: don't leave the rejected session's data in the DOM
+    showLogin('That token was rejected — try again.');
+  },
+});
 
 // Views each role may open. A role missing from this map (or no role system
 // on the backend at all) keeps today's single-token full access.
@@ -83,33 +92,6 @@ function replaceRows(tbody, rows) {
   tbody.replaceChildren(...rows);
 }
 
-// `options` follows fetch()'s own shape (method/headers/body) — passing none
-// preserves every existing GET-only call site's behavior exactly.
-async function fetchAdmin(path, options = {}) {
-  const token = safeGet(TOKEN_KEY, 'session');
-  const res = await fetch(`${BACKEND_URL}${path}`, {
-    ...options,
-    headers: { Authorization: `Bearer ${token}`, ...(options.headers || {}) },
-  });
-  if (res.status === 401) {
-    safeRemove(TOKEN_KEY, 'session');
-    loaded.clear();
-    restoreViews(); // #453: don't leave the rejected session's data in the DOM
-    showLogin('That token was rejected — try again.');
-    throw new Error('unauthorized');
-  }
-  if (!res.ok) {
-    let message = `backend returned ${res.status}`;
-    try {
-      const body = await res.json();
-      if (body && body.error) message = body.error;
-    } catch {
-      // body wasn't JSON (or was empty) — fall back to the generic message.
-    }
-    throw new Error(message);
-  }
-  return res.json();
-}
 
 function showLogin(message = '') {
   document.getElementById('panel-login').classList.remove('hidden');
@@ -544,10 +526,9 @@ function canView(name) {
 // ---------------------------------------------------------------------
 
 async function loadRole() {
-  const token = safeGet(TOKEN_KEY, 'session');
   let role = null;
   try {
-    const res = await fetch(`${BACKEND_URL}/admin/whoami`, { headers: { Authorization: `Bearer ${token}` } });
+    const res = await fetch(`${BACKEND_URL}/admin/whoami`, { headers: { Authorization: `Bearer ${getToken()}` } });
     if (res.ok) ({ role } = await res.json());
   } catch {
     // no role system reachable — fall through to full access
@@ -719,7 +700,7 @@ document.getElementById('admin-login-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const token = document.getElementById('admin-token-input').value.trim();
   if (!token) return;
-  if (!safeSet(TOKEN_KEY, token, 'session')) {
+  if (!setToken(token)) {
     showLogin("Couldn't save the token — browser storage is blocked or full. Allow site data and try again.");
     return;
   }
@@ -733,7 +714,7 @@ document.getElementById('admin-login-form').addEventListener('submit', (e) => {
 // ("Loading…" rows, "—" figures), so the previous session's KYC, payout,
 // worker and treasury data doesn't stay readable in the DOM.
 document.getElementById('btn-admin-logout')?.addEventListener('click', () => {
-  safeRemove(TOKEN_KEY, 'session');
+  clearToken();
   loaded.clear(); // so a previously-loaded view is refetched, not shown stale, next login
   restoreViews();
   showLogin();
@@ -741,9 +722,9 @@ document.getElementById('btn-admin-logout')?.addEventListener('click', () => {
 
 // #454: the token lives in sessionStorage now. Clear any copy an older build
 // left in localStorage, where it would have survived browser restarts.
-safeRemove(TOKEN_KEY);
+safeRemove(ADMIN_TOKEN_KEY);
 
-if (safeGet(TOKEN_KEY, 'session')) {
+if (getToken()) {
   enterConsole();
 } else {
   showLogin();
