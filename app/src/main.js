@@ -11,6 +11,7 @@ import { initBankWithdraw } from './anchor.js';
 import { dndPayload, inDndWindow } from './dnd.js';
 import { initPwa } from './pwa.js';
 import { isNativeShell } from './platform.js';
+import { clearDraft, loadDraft, pruneDrafts, saveDraft } from './answerDraft.js';
 
 initI18n();
 initPwa();
@@ -107,6 +108,7 @@ const el = {
 
 initI18n();
 initA11y();
+pruneDrafts();
 
 const state = {
   localWallet: null,
@@ -747,6 +749,7 @@ function startCountdown(totalMs) {
       stopCountdown();
       el.answerInput.disabled = true;
       el.btnAnswer.disabled = true;
+      if (state.currentQuestion && !state.currentQuestion.practice) clearDraft(state.currentQuestion.questionId);
       log('Question window expired');
     }
   }, 100);
@@ -762,27 +765,9 @@ function stopCountdown() {
 // --- Answer counter + per-question draft (#487) ---------------------------
 
 const ANSWER_MAX_LEN = 400; // matches the input's maxlength
-const DRAFT_KEY_PREFIX = 'arbiter.draft.';
 
 function updateAnswerCount() {
   el.answerCount.textContent = `${el.answerInput.value.length} / ${ANSWER_MAX_LEN}`;
-}
-
-function loadDraft(questionId) {
-  try {
-    return localStorage.getItem(DRAFT_KEY_PREFIX + questionId) || null;
-  } catch {
-    return null;
-  }
-}
-
-function saveDraft(questionId, text) {
-  try {
-    if (text) localStorage.setItem(DRAFT_KEY_PREFIX + questionId, text);
-    else localStorage.removeItem(DRAFT_KEY_PREFIX + questionId);
-  } catch {
-    // storage blocked — drafts just won't persist
-  }
 }
 
 el.answerInput.addEventListener('input', () => {
@@ -846,11 +831,12 @@ el.answerForm.addEventListener('submit', async (evt) => {
       log('Session expired or invalid — go offline and back online to re-authenticate.');
     } else if (res.status === 409) {
       log('Answer rejected — question already closed, expired, or already answered');
+      clearDraft(q.questionId);
     } else if (!res.ok) {
       throw new Error(`unexpected status ${res.status}`);
     } else {
       log(`Answer submitted: "${answer}"`);
-      saveDraft(q.questionId, '');
+      clearDraft(q.questionId);
     }
   } catch (err) {
     log(`Answer submission failed: ${err.message}`);
