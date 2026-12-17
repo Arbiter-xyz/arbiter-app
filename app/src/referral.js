@@ -8,7 +8,7 @@
 // readable by the referring worker's own session — no public surface.
 // Rewards are reputational only (a visible count); no USDC reward.
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { BACKEND_URL } from './config.js';
 const STORAGE_KEY = 'arbiter.referralCode';
 const CODE_RE = /^[A-Za-z0-9_-]{4,32}$/;
 

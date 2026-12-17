@@ -9,7 +9,7 @@
 
 import { takeQueryParam } from './queryParam.js';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { BACKEND_URL } from './config.js';
 
 const el = {
   checkoutForm: document.getElementById('apikey-checkout-form'),

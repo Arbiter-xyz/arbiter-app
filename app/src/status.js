@@ -1,4 +1,4 @@
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { BACKEND_URL } from './config.js';
 const POLL_MS = 30_000;
 const TIMEOUT_MS = 8_000;
 // A reachable backend that takes this long to answer is reported as

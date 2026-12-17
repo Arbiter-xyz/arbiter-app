@@ -6,7 +6,7 @@
 // from totalAnswers increments, not tied to a specific question.
 import { safeGet, safeSet, safeRemove } from './storage.js';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { BACKEND_URL } from './config.js';
 const TOKEN_KEY = 'arbiter-admin-token';
 const POLL_MS = 2_000;
 const MAX_EVENTS = 200;

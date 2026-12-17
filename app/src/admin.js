@@ -2,7 +2,7 @@ import { truncateAddress, formatRatio } from './format.js';
 import { safeGet, safeSet, safeRemove } from './storage.js';
 import { snapshotViews } from './viewReset.js';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { BACKEND_URL } from './config.js';
 const TOKEN_KEY = 'arbiter-admin-token';
 const DENSITY_KEY = 'arbiter-admin-density';
 const LAYOUT_KEY = 'arbiter-admin-layout';
