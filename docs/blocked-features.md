@@ -27,8 +27,8 @@ There is no endpoint to create, name, list, or revoke individual keys.
 a fresh key for the calling account, so a rotate action can be built now.
 
 **Frontend scope:**
-- Rotate action in `dashboard.js` against `POST /billing/account/rotate-key`
-  (show the new secret once).
+- Rotate action on the customer page (`customer.html` / `src/customer.js`) against
+  `POST /billing/account/rotate-key` (show the new secret once). Done (#608).
 - New panel in `dashboard.js` listing keys (name, prefix, created, last used) —
   blocked until the backend ships multi-key endpoints.
 - Create and revoke with inline confirmation — blocked on the same.
