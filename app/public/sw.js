@@ -1,25 +1,11 @@
 // Service worker for the worker console.
 //
 // Two responsibilities:
-//   1. Push notifications (existing behaviour).
-//   2. Background Sync for the offline-first answer queue: when the browser
-//      regains connectivity it fires a `sync` event with tag 'answer-queue',
-//      and we ask every open client to flush its IndexedDB-backed queue.
+//   1. Push notifications.
+//   2. Offline app shell caching (below).
 //
-// The actual queue lives in IndexedDB and is owned by the page (see
-// app/src/main.js). The service worker deliberately does NOT talk to the
-// network itself: reconciliation needs the live question state (is the
-// question still open?) which the page already tracks, and doing the submit
-// from the page keeps exactly-once semantics in one place. The SW's job is
-// just to wake the page up at the right moment.
-//
-// Page-side counterpart (issue #239): app/src/main.js registers the
-// 'answer-queue' Background Sync tag when it enqueues an answer, listens for
-// the FLUSH_ANSWER_QUEUE message (acking via the MessageChannel port), and
-// posts RETRY_ANSWER_QUEUE for browsers without Background Sync. If you change
-// the message types or tag here, update that handler too.
-
-const ANSWER_SYNC_TAG = 'answer-queue';
+// There is no offline answer queue: answers are submitted live only (issue
+// #610 removed the unused Background Sync flush that #234/#239 had left here).
 
 // --- Offline app shell (issue #57) --------------------------------------
 // Static shell assets are served cache-first so the console opens offline.
@@ -86,47 +72,6 @@ self.addEventListener('fetch', (event) => {
           }),
       ),
     );
-  }
-});
-
-// Ask all controlled clients to drain the queued answers. Returns a promise
-// that resolves once every client has acknowledged the flush, so the browser
-// knows the sync completed and won't immediately re-fire it.
-async function flushAnswerQueue() {
-  const clients = await self.clients.matchAll({
-    type: 'window',
-    includeUncontrolled: true,
-  });
-
-  await Promise.all(
-    clients.map(
-      (client) =>
-        new Promise((resolve) => {
-          const channel = new MessageChannel();
-          // Resolve on ack, but never hang forever if the page is busy.
-          const timer = setTimeout(resolve, 5000);
-          channel.port1.onmessage = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-          client.postMessage({ type: 'FLUSH_ANSWER_QUEUE' }, [channel.port2]);
-        }),
-    ),
-  );
-}
-
-self.addEventListener('sync', (event) => {
-  if (event.tag === ANSWER_SYNC_TAG) {
-    event.waitUntil(flushAnswerQueue());
-  }
-});
-
-// Some browsers (notably older Safari) don't support Background Sync. The
-// page falls back to flushing on the `online` event, but if it explicitly
-// asks us to retry we honour that too.
-self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'RETRY_ANSWER_QUEUE') {
-    event.waitUntil(flushAnswerQueue());
   }
 });
 
