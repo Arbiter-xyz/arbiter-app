@@ -6,6 +6,7 @@ node_modules/
 *.log
 .DS_Store
 dist/
+storybook-static/
 
 # Cross-repo integration harness (#152)
 # Local checkouts of the sibling repos pulled at their pinned-compatible versions
