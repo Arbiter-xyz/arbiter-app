@@ -11,6 +11,7 @@ import { initBankWithdraw } from './anchor.js';
 import { dndPayload, inDndWindow } from './dnd.js';
 import { initPwa } from './pwa.js';
 import { isNativeShell } from './platform.js';
+import { ACTIVITY_WEEKS, buildActivityCells, normalizeAnalytics, renderActivityHeatmap } from './activityHeatmap.js';
 
 initI18n();
 initPwa();
@@ -1292,52 +1293,14 @@ el.btnDndSave.addEventListener('click', async () => {
   }
 });
 
-// --- Earnings activity heatmap (issue #67) -----------------------------------
-// GitHub-contributions style: one cell per day, columns are weeks. Needs
-// GET /workers/:address/activity?days=N returning
-// { days: [{ date: 'YYYY-MM-DD', answers, matched }] } from per-answer
-// timestamps — cumulative rep: counters can't produce it. Days the backend
-// doesn't list are rendered as zero, never interpolated.
-
-const ACTIVITY_WEEKS = 26;
-
-function isoDate(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function renderActivityHeatmap(days) {
-  const byDate = new Map(days.map((d) => [d.date, d]));
-  const max = Math.max(1, ...days.map((d) => d.answers || 0));
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - start.getDay() - (ACTIVITY_WEEKS - 1) * 7); // align to a Sunday
-
-  const cells = [];
-  const today = new Date();
-  for (const d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) {
-    const key = isoDate(d);
-    const entry = byDate.get(key);
-    const answers = entry ? entry.answers || 0 : 0;
-    const cell = document.createElement('div');
-    cell.className = 'activity-cell';
-    cell.dataset.level = answers === 0 ? '0' : String(Math.min(4, Math.ceil((answers / max) * 4)));
-    cell.title = `${key}: ${answers} answer${answers === 1 ? '' : 's'}${entry ? `, ${entry.matched || 0} matched` : ''}`;
-    cells.push(cell);
-  }
-  el.activityGrid.replaceChildren(...cells);
-  const total = days.reduce((sum, d) => sum + (d.answers || 0), 0);
-  el.activityStatus.textContent = `${total} answer${total === 1 ? '' : 's'} in the last ${ACTIVITY_WEEKS} weeks`;
-}
+// --- Earnings activity heatmap (issue #67, grid logic in activityHeatmap.js #626) ---
 
 async function refreshActivityHeatmap() {
   try {
     const res = await fetch(`${BACKEND_URL}/workers/${state.address}/analytics?days=${ACTIVITY_WEEKS * 7}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const { daily } = await res.json();
-    const days = Array.isArray(daily)
-      ? daily.map((d) => ({ date: d.date, answers: d.answered || 0, matched: d.matched || 0 }))
-      : [];
-    renderActivityHeatmap(days);
+    const cells = buildActivityCells(normalizeAnalytics(await res.json()));
+    renderActivityHeatmap(el.activityGrid, el.activityStatus, cells);
   } catch {
     el.activityGrid.replaceChildren();
     el.activityStatus.textContent = 'Activity history is not available from this server yet.';
