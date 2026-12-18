@@ -1,6 +1,8 @@
 import { truncateAddress, formatRatio } from './format.js';
 import { safeGet, safeSet, safeRemove } from './storage.js';
 import { snapshotViews } from './viewReset.js';
+import { parseLayout, sortViews, moveView, toggleHidden } from './adminLayout.js';
+import { renderMatchRatioChart } from './matchRatioChart.js';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
 const TOKEN_KEY = 'arbiter-admin-token';
@@ -355,55 +357,6 @@ function renderBlockchain() {
   panel.replaceChildren(note, backendLine);
 }
 
-// Inline-SVG histogram of established workers' match ratios (10 buckets of
-// 10%). Colors come only from CSS classes backed by the --chart-* custom
-// properties in style.css, so the chart follows the light/dark theme.
-function svgEl(tag, attrs) {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
-  return el;
-}
-
-function renderMatchRatioChart(container, ratios, flagBelow = 0.5) {
-  const buckets = new Array(10).fill(0);
-  ratios.forEach((r) => buckets[Math.min(9, Math.floor(r * 10))]++);
-  const max = Math.max(1, ...buckets);
-  const W = 400;
-  const H = 140;
-  const pad = { top: 10, bottom: 20, left: 24 };
-  const plotH = H - pad.top - pad.bottom;
-  const bw = (W - pad.left) / 10;
-
-  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Worker match-ratio distribution' });
-  svg.append(svgEl('line', { class: 'grid', x1: pad.left, x2: W, y1: pad.top + plotH, y2: pad.top + plotH }));
-  svg.append(svgEl('line', { class: 'grid', x1: pad.left, x2: W, y1: pad.top, y2: pad.top }));
-  const maxLabel = svgEl('text', { x: pad.left - 4, y: pad.top + 4, 'text-anchor': 'end' });
-  maxLabel.textContent = max;
-  svg.append(maxLabel);
-
-  buckets.forEach((count, i) => {
-    const h = (count / max) * plotH;
-    const x = pad.left + i * bw + 2;
-    const bar = svgEl('rect', {
-      class: (i + 1) / 10 <= flagBelow ? 'bar flag' : 'bar',
-      x,
-      y: pad.top + plotH - h,
-      width: bw - 4,
-      height: h,
-    });
-    const tip = svgEl('title', {});
-    tip.textContent = `${i * 10}–${(i + 1) * 10}%: ${count} worker(s)`;
-    bar.append(tip);
-    svg.append(bar);
-    if (i % 2 === 0) {
-      const label = svgEl('text', { x: x + (bw - 4) / 2, y: H - 6, 'text-anchor': 'middle' });
-      label.textContent = `${i * 10}%`;
-      svg.append(label);
-    }
-  });
-  container.replaceChildren(svg);
-}
-
 let fraudWorkersCache = null;
 
 async function renderFraud() {
@@ -566,12 +519,7 @@ async function loadRole() {
 // ---------------------------------------------------------------------
 
 function loadLayout() {
-  try {
-    const saved = JSON.parse(safeGet(LAYOUT_KEY));
-    return { order: saved?.order || [], hidden: saved?.hidden || [] };
-  } catch {
-    return { order: [], hidden: [] };
-  }
+  return parseLayout(safeGet(LAYOUT_KEY));
 }
 
 function saveLayout(layout) {
@@ -586,13 +534,9 @@ function applyLayout() {
   const { order, hidden } = loadLayout();
   document.querySelectorAll('.admin-nav-group').forEach((group) => {
     const links = [...group.querySelectorAll('.admin-nav-link[data-view]')];
-    const rank = (el) => {
-      const i = order.indexOf(el.dataset.view);
-      return i === -1 ? order.length + links.indexOf(el) : i;
-    };
-    links.sort((a, b) => rank(a) - rank(b));
+    const byView = new Map(links.map((el) => [el.dataset.view, el]));
     const anchor = group.querySelector('a.admin-nav-link');
-    links.forEach((el) => group.insertBefore(el, anchor));
+    sortViews([...byView.keys()], order).forEach((view) => group.insertBefore(byView.get(view), anchor));
   });
   navLinks().forEach((el) => {
     el.classList.toggle('hidden', !canView(el.dataset.view) || hidden.includes(el.dataset.view));
@@ -613,20 +557,18 @@ function renderCustomizePanel() {
     box.type = 'checkbox';
     box.checked = !layout.hidden.includes(view);
     box.addEventListener('change', () => {
-      layout.hidden = box.checked ? layout.hidden.filter((v) => v !== view) : [...layout.hidden, view];
-      saveLayout(layout);
+      saveLayout(toggleHidden(loadLayout(), view, box.checked));
       applyLayout();
     });
     label.append(box, ` ${el.textContent}`);
     const move = (dir) => {
       const current = navLinks().map((l) => l.dataset.view);
       const siblings = [...el.parentElement.querySelectorAll('.admin-nav-link[data-view]')].map((l) => l.dataset.view);
-      const i = siblings.indexOf(view);
-      const j = i + dir;
-      if (j < 0 || j >= siblings.length) return;
-      [siblings[i], siblings[j]] = [siblings[j], siblings[i]];
-      layout.order = [...siblings, ...current.filter((v) => !siblings.includes(v))];
-      saveLayout(layout);
+      const moved = moveView(siblings, view, dir);
+      if (moved.every((v, i) => v === siblings[i])) return;
+      const next = loadLayout();
+      next.order = [...moved, ...current.filter((v) => !moved.includes(v))];
+      saveLayout(next);
       applyLayout();
       renderCustomizePanel();
     };
