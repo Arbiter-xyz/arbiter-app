@@ -144,6 +144,9 @@ today:
 
 ## Running it
 
+New to the repo? [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, env vars,
+the checks CI runs, and how to open a PR.
+
 ### One command (Docker Compose, sandbox flow)
 
 ```sh
