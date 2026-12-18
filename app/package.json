@@ -13,6 +13,7 @@
     "build-storybook": "storybook build --quiet -o storybook-static",
     "check": "node --check src/main.js",
     "check:i18n": "node scripts/check-i18n-keys.mjs",
+    "check:ids": "node scripts/check-html-ids.mjs",
     "test": "vitest run",
     "lint": "eslint .",
     "e2e": "playwright test",
