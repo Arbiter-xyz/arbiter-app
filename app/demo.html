@@ -17,7 +17,8 @@
     </style>
   </head>
   <body>
-    <main class="app">
+    <a class="skip-link" href="#main">Skip to main content</a>
+    <main class="app" id="main" tabindex="-1">
       <header>
         <h1>Arbiter <span class="tag">live demo feed</span></h1>
         <p class="sub">
@@ -28,18 +29,19 @@
 
       <section id="panel-login" class="panel hidden">
         <form id="demo-login" class="row">
-          <input id="demo-token" type="password" placeholder="Admin token" required />
+          <label for="demo-token" class="sr-only">Admin token</label>
+          <input id="demo-token" type="password" placeholder="Admin token" autocomplete="off" required />
           <button type="submit">Connect</button>
         </form>
-        <p id="demo-login-status" class="muted small"></p>
+        <p id="demo-login-status" class="muted small" role="status" aria-live="polite"></p>
       </section>
 
       <section id="demo-shell" class="panel hidden">
         <div class="row">
-          <div id="demo-status" class="muted small">Connecting…</div>
+          <div id="demo-status" class="muted small" role="status" aria-live="polite">Connecting…</div>
           <button id="btn-clear" class="secondary">Clear</button>
         </div>
-        <ul id="demo-feed" class="feed" aria-live="polite"></ul>
+        <ul id="demo-feed" class="feed" role="log" aria-relevant="additions"></ul>
       </section>
     </main>
 
