@@ -10,6 +10,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "node --check src/main.js",
+    "check:dom-refs": "node scripts/check-dom-refs.mjs",
     "test": "vitest run",
     "lint": "eslint .",
     "e2e": "playwright test",

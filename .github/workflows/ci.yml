@@ -35,6 +35,13 @@ jobs:
       - name: Lint (no-undef gate)
         run: npm run lint
         working-directory: app
+      # DOM-reference gate (issue #643): JS must not look up ids that no HTML
+      # page defines. Starts non-blocking because the existing dead lookups
+      # (#409, #421, #425) still fail it; drop continue-on-error once they land.
+      - name: DOM reference check (ids looked up in JS vs HTML)
+        run: npm run check:dom-refs
+        working-directory: app
+        continue-on-error: true
       - run: npm run build
         working-directory: app
       # Hard, enforced bundle-size budget (issue #4). The wallet-kit chunk
