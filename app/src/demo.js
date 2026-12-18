@@ -9,12 +9,14 @@ import { safeGet, safeSet, safeRemove } from './storage.js';
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
 const TOKEN_KEY = 'arbiter-admin-token';
 const POLL_MS = 2_000;
+const MAX_BACKOFF_MS = 30_000;
 const MAX_EVENTS = 200;
 
 const txSeen = new Map(); // questionId -> status
 const workerAnswers = new Map(); // workerId -> totalAnswers
 let primed = false;
 let timer = null;
+let backoffMs = POLL_MS;
 
 function short(id) {
   const s = String(id ?? '—');
@@ -98,9 +100,15 @@ async function poll() {
       pushEvent('dispatch', 'Connected', `${transactions.length} existing transactions, ${workers.length} workers — watching for new activity`);
     }
     status.textContent = `Live · ${workers.length} workers · polled ${new Date().toLocaleTimeString()}`;
+    backoffMs = POLL_MS;
   } catch (err) {
     if (err.message === 'unauthorized') return;
-    status.textContent = `Can't reach backend: ${err.message}`;
+    // #274: back off exponentially while the backend is unreachable so a
+    // prolonged outage doesn't hammer it at a fixed POLL_MS; reset on success.
+    status.textContent = `Can't reach backend: ${err.message} — retrying in ${Math.round(backoffMs / 1000)}s`;
+    timer = setTimeout(poll, backoffMs);
+    backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
+    return;
   }
   timer = setTimeout(poll, POLL_MS);
 }
@@ -115,6 +123,7 @@ function showLogin(message = '') {
 function start() {
   document.getElementById('panel-login').classList.add('hidden');
   document.getElementById('demo-shell').classList.remove('hidden');
+  backoffMs = POLL_MS;
   poll();
 }
 
