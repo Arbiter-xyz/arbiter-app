@@ -16,7 +16,7 @@ initI18n();
 initPwa();
 import { renderFencedCode } from './codeBlocks.js';
 import { enrollBiometricUnlock, authorizeSecretReveal } from './biometricUnlock.js';
-import { ensureSession as ensureSharedSession } from './session.js';
+import { createWorkerSession } from './session.js';
 import { initErrorReporting } from './errorReporting.js';
 import { initSessionReplay } from './sessionReplay.js';
 
@@ -521,6 +521,10 @@ if (linkedQuestion) log(`Opened from a notification for question ${linkedQuestio
 // gap.
 
 async function activateWallet(wallet, address) {
+  if (state.address !== address || state.activeWallet !== wallet) {
+    state.sessionToken = null;
+    state.sessionExpiresAt = 0;
+  }
   state.activeWallet = wallet;
   state.address = address;
   log(`Connected wallet ${address}`);
@@ -615,54 +619,7 @@ el.btnToggle.addEventListener('click', async () => {
   }
 });
 
-/** Proves control of this address once (a single signTransaction prompt,
- * same primitive already used for onboarding/staking — never signMessage,
- * whose conventions vary across wallets), then reuses the resulting bearer
- * session for both the SSE connection and every answer submission until it
- * expires. This exists because the backend now REQUIRES it for any
- * real-address workerId — see workerAuth.js. */
-async function ensureSession() {
-  if (state.sessionToken && Date.now() < state.sessionExpiresAt - 60_000) {
-    window.dispatchEvent(
-      new CustomEvent('arbiter:session', { detail: { address: state.address, token: state.sessionToken } }),
-    );
-    return state.sessionToken;
-  }
-
-  log('Proving control of your address (one signature)…');
-  const challengeRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session/challenge`, { method: 'POST' });
-  if (!challengeRes.ok) throw new Error((await challengeRes.json()).error || 'failed to get session challenge');
-  const { xdr } = await challengeRes.json();
-
-  const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
-    address: state.address,
-    networkPassphrase: Networks.TESTNET,
-  });
-
-  const sessionRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ signedXdr: signedTxXdr }),
-  });
-  if (!sessionRes.ok) throw new Error((await sessionRes.json()).error || 'failed to establish session');
-  const { token, expiresAt } = await sessionRes.json();
-  state.sessionToken = token;
-  state.sessionExpiresAt = expiresAt;
-  window.dispatchEvent(new CustomEvent('arbiter:session', { detail: { address: state.address, token } }));
-  log('Session established — you can answer questions as yourself, and only yourself.');
-  return token;
-  return ensureSharedSession({
-    address: state.address,
-    activeWallet: state.activeWallet,
-    sessionToken: state.sessionToken,
-    sessionExpiresAt: state.sessionExpiresAt,
-    onSession: ({ token, expiresAt }) => {
-      state.sessionToken = token;
-      state.sessionExpiresAt = expiresAt;
-    },
-    log,
-  });
-}
+const ensureSession = createWorkerSession(state, log);
 
 async function goOnline() {
   const token = await ensureSession();
