@@ -2,6 +2,7 @@ import { truncateAddress, formatRatio } from './format.js';
 import { safeGet, safeSet, safeRemove } from './storage.js';
 import { snapshotViews } from './viewReset.js';
 import { parseLayout, sortViews, moveView, toggleHidden } from './adminLayout.js';
+import { renderMatchRatioChart } from './matchRatioChart.js';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
 const TOKEN_KEY = 'arbiter-admin-token';
@@ -354,55 +355,6 @@ function renderBlockchain() {
   backendVal.textContent = BACKEND_URL;
   backendLine.appendChild(backendVal);
   panel.replaceChildren(note, backendLine);
-}
-
-// Inline-SVG histogram of established workers' match ratios (10 buckets of
-// 10%). Colors come only from CSS classes backed by the --chart-* custom
-// properties in style.css, so the chart follows the light/dark theme.
-function svgEl(tag, attrs) {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
-  return el;
-}
-
-function renderMatchRatioChart(container, ratios, flagBelow = 0.5) {
-  const buckets = new Array(10).fill(0);
-  ratios.forEach((r) => buckets[Math.min(9, Math.floor(r * 10))]++);
-  const max = Math.max(1, ...buckets);
-  const W = 400;
-  const H = 140;
-  const pad = { top: 10, bottom: 20, left: 24 };
-  const plotH = H - pad.top - pad.bottom;
-  const bw = (W - pad.left) / 10;
-
-  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Worker match-ratio distribution' });
-  svg.append(svgEl('line', { class: 'grid', x1: pad.left, x2: W, y1: pad.top + plotH, y2: pad.top + plotH }));
-  svg.append(svgEl('line', { class: 'grid', x1: pad.left, x2: W, y1: pad.top, y2: pad.top }));
-  const maxLabel = svgEl('text', { x: pad.left - 4, y: pad.top + 4, 'text-anchor': 'end' });
-  maxLabel.textContent = max;
-  svg.append(maxLabel);
-
-  buckets.forEach((count, i) => {
-    const h = (count / max) * plotH;
-    const x = pad.left + i * bw + 2;
-    const bar = svgEl('rect', {
-      class: (i + 1) / 10 <= flagBelow ? 'bar flag' : 'bar',
-      x,
-      y: pad.top + plotH - h,
-      width: bw - 4,
-      height: h,
-    });
-    const tip = svgEl('title', {});
-    tip.textContent = `${i * 10}–${(i + 1) * 10}%: ${count} worker(s)`;
-    bar.append(tip);
-    svg.append(bar);
-    if (i % 2 === 0) {
-      const label = svgEl('text', { x: x + (bw - 4) / 2, y: H - 6, 'text-anchor': 'middle' });
-      label.textContent = `${i * 10}%`;
-      svg.append(label);
-    }
-  });
-  container.replaceChildren(svg);
 }
 
 let fraudWorkersCache = null;
