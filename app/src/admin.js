@@ -1,6 +1,7 @@
 import { truncateAddress, formatRatio } from './format.js';
 import { safeGet, safeSet, safeRemove } from './storage.js';
 import { snapshotViews } from './viewReset.js';
+import { parseLayout, sortViews, moveView, toggleHidden } from './adminLayout.js';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
 const TOKEN_KEY = 'arbiter-admin-token';
@@ -566,12 +567,7 @@ async function loadRole() {
 // ---------------------------------------------------------------------
 
 function loadLayout() {
-  try {
-    const saved = JSON.parse(safeGet(LAYOUT_KEY));
-    return { order: saved?.order || [], hidden: saved?.hidden || [] };
-  } catch {
-    return { order: [], hidden: [] };
-  }
+  return parseLayout(safeGet(LAYOUT_KEY));
 }
 
 function saveLayout(layout) {
@@ -586,13 +582,9 @@ function applyLayout() {
   const { order, hidden } = loadLayout();
   document.querySelectorAll('.admin-nav-group').forEach((group) => {
     const links = [...group.querySelectorAll('.admin-nav-link[data-view]')];
-    const rank = (el) => {
-      const i = order.indexOf(el.dataset.view);
-      return i === -1 ? order.length + links.indexOf(el) : i;
-    };
-    links.sort((a, b) => rank(a) - rank(b));
+    const byView = new Map(links.map((el) => [el.dataset.view, el]));
     const anchor = group.querySelector('a.admin-nav-link');
-    links.forEach((el) => group.insertBefore(el, anchor));
+    sortViews([...byView.keys()], order).forEach((view) => group.insertBefore(byView.get(view), anchor));
   });
   navLinks().forEach((el) => {
     el.classList.toggle('hidden', !canView(el.dataset.view) || hidden.includes(el.dataset.view));
@@ -613,20 +605,18 @@ function renderCustomizePanel() {
     box.type = 'checkbox';
     box.checked = !layout.hidden.includes(view);
     box.addEventListener('change', () => {
-      layout.hidden = box.checked ? layout.hidden.filter((v) => v !== view) : [...layout.hidden, view];
-      saveLayout(layout);
+      saveLayout(toggleHidden(loadLayout(), view, box.checked));
       applyLayout();
     });
     label.append(box, ` ${el.textContent}`);
     const move = (dir) => {
       const current = navLinks().map((l) => l.dataset.view);
       const siblings = [...el.parentElement.querySelectorAll('.admin-nav-link[data-view]')].map((l) => l.dataset.view);
-      const i = siblings.indexOf(view);
-      const j = i + dir;
-      if (j < 0 || j >= siblings.length) return;
-      [siblings[i], siblings[j]] = [siblings[j], siblings[i]];
-      layout.order = [...siblings, ...current.filter((v) => !siblings.includes(v))];
-      saveLayout(layout);
+      const moved = moveView(siblings, view, dir);
+      if (moved.every((v, i) => v === siblings[i])) return;
+      const next = loadLayout();
+      next.order = [...moved, ...current.filter((v) => !moved.includes(v))];
+      saveLayout(next);
       applyLayout();
       renderCustomizePanel();
     };
