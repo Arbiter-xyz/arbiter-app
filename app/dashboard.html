@@ -51,13 +51,13 @@
         <div class="dashboard-stats">
           <div>
             <div class="muted small" data-i18n="dash.spent">Total spent</div>
-            <strong id="stat-spend">0.00 USDC</strong>
+            <strong id="stat-spend">—</strong>
             <button type="button" class="ghost" data-usdc-precision-toggle>Toggle USDC decimals</button>
           </div>
           <div>
             <div class="muted small" data-i18n="dash.count">Questions tracked</div>
             <div class="muted small" data-i18n="dash.tracked">Questions tracked</div>
-            <strong id="stat-count">0</strong>
+            <strong id="stat-count">—</strong>
           </div>
           <div>
             <div class="muted small" data-i18n="dash.success">Success rate</div>
@@ -72,8 +72,8 @@
           <code>refund_timeout()</code> to return your payment, even if Arbiter's backend goes down.
         </p>
 
-        <ul id="question-list" class="question-list" aria-live="polite" aria-relevant="additions text">
-          <li class="muted small" id="question-list-empty" data-i18n="dash.empty">No questions yet.</li>
+        <ul id="question-list" class="question-list" aria-live="polite" aria-relevant="additions text" aria-busy="true">
+          <li class="muted small" id="question-list-empty" data-i18n="dash.loading">Loading your questions…</li>
         </ul>
       </section>
 
