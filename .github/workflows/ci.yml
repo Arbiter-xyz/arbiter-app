@@ -35,6 +35,11 @@ jobs:
       - name: Lint (no-undef gate)
         run: npm run lint
         working-directory: app
+      # i18n key gate (issue #644): every data-i18n / t('literal') key must exist
+      # in src/i18n/en.js, since t() silently falls back to the raw key.
+      - name: i18n key coverage (HTML + t() → en.js)
+        run: npm run check:i18n
+        working-directory: app
       - run: npm run build
         working-directory: app
       # Hard, enforced bundle-size budget (issue #4). The wallet-kit chunk
