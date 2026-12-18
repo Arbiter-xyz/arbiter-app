@@ -64,12 +64,21 @@ function diffTransactions(transactions) {
 }
 
 function diffWorkers(workers) {
+  // #273: a backend restart resets worker state, so a worker we already saw
+  // can reappear with a lower totalAnswers (or the same id after a cold
+  // start). Treat that as a reset rather than a brand-new "Worker online"
+  // event, and only announce genuinely unseen workers.
   for (const w of workers) {
     const prev = workerAnswers.get(w.workerId);
     workerAnswers.set(w.workerId, w.totalAnswers);
     if (!primed) continue;
-    if (prev === undefined) pushEvent('answer', 'Worker online', short(w.workerId));
-    else if (w.totalAnswers > prev) {
+    if (prev === undefined) {
+      pushEvent('answer', 'Worker online', short(w.workerId));
+    } else if (w.totalAnswers < prev) {
+      // Backend state reset (e.g. restart): don't report a negative delta or
+      // a false "online" event; just resync the baseline.
+      continue;
+    } else if (w.totalAnswers > prev) {
       pushEvent('answer', 'Answered', `${short(w.workerId)} (+${w.totalAnswers - prev}, ${w.totalAnswers} total)`);
     }
   }
