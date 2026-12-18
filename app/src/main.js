@@ -12,6 +12,7 @@ import { dndPayload, inDndWindow } from './dnd.js';
 import { initPwa } from './pwa.js';
 import { isNativeShell } from './platform.js';
 import { ACTIVITY_WEEKS, buildActivityCells, normalizeAnalytics, renderActivityHeatmap } from './activityHeatmap.js';
+import { createCategoryDemand } from './categoryDemand.js';
 
 initI18n();
 initPwa();
@@ -204,105 +205,21 @@ function showPanel(name) {
     el[key].classList.toggle('hidden', key !== name);
   }
   el.earnings.classList.toggle('hidden', name !== 'online');
+  if (name === 'online') categoryDemand.start();
+  else categoryDemand.stop();
 }
 
 function selectedCategories() {
   return [...el.categoryPicker.querySelectorAll('input[type=checkbox]:checked')].map((c) => c.value);
 }
 
-// --- Live category-demand heatmap (issue #77) -----------------------------
-//
-// Reads the same smoothed per-category online-worker counts dispatch.js
-// already computes internally (getSmoothedOnlineWorkerCount() /
-// computeSmoothedCount()) via GET /categories/demand, and paints a small
-// bar next to each category checkbox so a worker can see which topics are
-// short on workers before going online. Degrades gracefully (bars hidden,
-// no broken UI) when the backend is unreachable, matching the trustLive
-// pattern in landing/script.js.
+// --- Live category-demand heatmap (issue #77, module in categoryDemand.js #625) ---
+// Polling runs only while the online panel is visible; showPanel() starts/stops it.
 
-const DEMAND_REFRESH_MS = 30_000;
-let demandRefreshHandle = null;
-
-function demandBarFor(category) {
-  const label = el.categoryPicker.querySelector(`label[data-category="${category}"]`);
-  return label ? label.querySelector('.category-demand-bar') : null;
-}
-
-function renderCategoryDemand(demand) {
-  // demand: { [category]: smoothedOnlineWorkerCount }
-  const counts = Object.values(demand).filter((n) => Number.isFinite(n));
-  const max = counts.length ? Math.max(...counts, 1) : 1;
-  for (const input of el.categoryPicker.querySelectorAll('input[type=checkbox]')) {
-    const bar = demandBarFor(input.value);
-    if (!bar) continue;
-    const count = Number.isFinite(demand[input.value]) ? demand[input.value] : 0;
-    // Scarcity = demand: fewer online workers means a taller bar.
-    const scarcity = 1 - count / max;
-    bar.style.width = `${Math.round(scarcity * 100)}%`;
-    bar.title = t('demand.workersOnline', { count });
-    bar.title = t('demand.workers', { n: count });
-    // Non-colour cue (WCAG 1.4.1): a text label + border style per level,
-    // so urgency is readable without perceiving the bar's colour or width.
-    const level = scarcity >= 0.66 ? 'high' : scarcity >= 0.33 ? 'medium' : 'low';
-    const tag = bar.parentElement.querySelector('.demand-level');
-    if (tag) {
-      tag.hidden = false;
-      tag.dataset.level = level;
-      tag.textContent = t(`demand.${level}`);
-      tag.title = bar.title;
-    }
-  }
-}
-
-function clearCategoryDemand() {
-  for (const bar of el.categoryPicker.querySelectorAll('.category-demand-bar')) {
-    bar.style.width = '0%';
-    bar.removeAttribute('title');
-    const tag = bar.parentElement.querySelector('.demand-level');
-    if (tag) tag.hidden = true;
-  }
-}
-
-// Set once the backend reports the endpoint missing (404): polling stops
-// and the heatmap stays hidden for the rest of the session (#489).
-let demandUnavailable = false;
-
-function stopCategoryDemandPolling() {
-  if (demandRefreshHandle) clearInterval(demandRefreshHandle);
-  demandRefreshHandle = null;
-}
-
-async function refreshCategoryDemand() {
-  if (demandUnavailable || document.hidden) return;
-  try {
-    const res = await fetch(`${BACKEND_URL}/categories/demand`);
-    if (res.status === 404) {
-      demandUnavailable = true;
-      stopCategoryDemandPolling();
-      clearCategoryDemand();
-      document.querySelectorAll('#category-demand').forEach((n) => n.classList.add('hidden'));
-      return;
-    }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    renderCategoryDemand(data.demand || {});
-  } catch (err) {
-    // Backend unreachable or malformed: hide the heatmap rather than
-    // leaving stale or broken bars in the picker.
-    clearCategoryDemand();
-  }
-}
-
-// Only started once the online panel is shown — never from the connect panel.
-function startCategoryDemandPolling() {
-  if (demandRefreshHandle || demandUnavailable) return;
-  refreshCategoryDemand();
-  demandRefreshHandle = setInterval(refreshCategoryDemand, DEMAND_REFRESH_MS);
-}
-
-document.addEventListener('visibilitychange', () => {
-  if (!demandRefreshHandle) return;
-  if (!document.hidden) refreshCategoryDemand();
+const categoryDemand = createCategoryDemand({
+  picker: el.categoryPicker,
+  backendUrl: BACKEND_URL,
+  t,
 });
 
 // A user clicking both connect options in quick succession could otherwise
@@ -547,7 +464,6 @@ async function routeAfterConnect() {
     if (ready) {
       refreshEarnings();
       setInterval(refreshEarnings, 20_000);
-      startCategoryDemandPolling();
     }
   } catch (err) {
     log(`Trustline check failed (${err.message}) — assuming onboarding is needed`);
@@ -590,7 +506,6 @@ el.btnOnboard.addEventListener('click', async () => {
 
     log(`Onboarded — account created and USDC trustline opened (tx ${hash}), zero XLM spent by you.`);
     showPanel('online');
-    startCategoryDemandPolling();
     refreshEarnings();
   } catch (err) {
     log(`Onboarding failed: ${err.message}`);
