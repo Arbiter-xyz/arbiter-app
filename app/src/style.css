@@ -152,16 +152,22 @@ button.secondary {
 
 .inline-form {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.4rem;
 }
 
 .inline-form input {
-  width: 90px;
+  flex: 1 1 12rem;
+  min-width: 0;
   padding: 0.45rem 0.6rem;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: transparent;
   color: var(--fg);
+}
+
+#stake-form input {
+  flex: 0 0 90px;
 }
 
 .panel.warning {
@@ -189,8 +195,13 @@ button.secondary {
   font-size: 0.85rem;
 }
 
+#panel-backup .row {
+  flex-wrap: wrap;
+}
+
 #panel-backup .row input {
-  flex: 1;
+  flex: 1 1 100%;
+  min-width: 0;
   padding: 0.5rem 0.7rem;
   border-radius: 8px;
   border: 1px solid var(--border);
@@ -324,4 +335,4 @@ button.secondary {
 /* ------------------------------------------------------------------ */
 /* Admin console —
 
-/* … truncated 82 chars — edit only what you need near the top … */
+/* … truncated 70 chars — edit only what you need near the top … */
