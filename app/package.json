@@ -17,7 +17,8 @@
     "e2e:onboarding": "playwright test e2e/onboarding.spec.js",
     "e2e:report": "playwright show-report",
     "visual": "playwright test -c playwright.visual.config.js",
-    "visual:update": "playwright test -c playwright.visual.config.js --update-snapshots"
+    "visual:update": "playwright test -c playwright.visual.config.js --update-snapshots",
+    "a11y": "node scripts/a11y-check.mjs"
   },
   "dependencies": {
     "@creit.tech/stellar-wallets-kit": "^2.7.1",
