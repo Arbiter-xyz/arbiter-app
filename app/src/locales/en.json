@@ -37,7 +37,6 @@
   "cat.history": "History",
   "cat.general": "General knowledge",
   "demand.heading": "Live demand — categories short on workers right now",
-  "demand.workersOnline": { "one": "{count} worker online now", "other": "{count} workers online now" },
   "push.label": "Push notifications",
   "push.off": "Off — you'll only get questions while this tab is open.",
   "push.on": "On — you may get notified for longer-timeout questions.",
