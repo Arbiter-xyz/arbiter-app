@@ -6,12 +6,6 @@ const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
 
 const $ = (id) => document.getElementById(id);
 
-// Build the og:image / twitter:image URL for a worker profile. Kept local to
-// this page since format.js does not export a worker og-image helper.
-function workerOgImageUrl(baseUrl, address) {
-  return `${baseUrl}/og/worker/${encodeURIComponent(address)}.png`;
-}
-
 async function getJson(path) {
   const res = await fetch(`${BACKEND_URL}${path}`);
   if (!res.ok) throw new Error(`backend returned ${res.status}`);
@@ -29,10 +23,6 @@ async function loadProfile() {
   $('profile-address').textContent = truncateAddress(address);
   $('profile-address').title = address;
   document.title = `Arbiter — Worker ${truncateAddress(address)}`;
-  const og = workerOgImageUrl(BACKEND_URL, address);
-  $('og-image').setAttribute('content', og);
-  $('twitter-image').setAttribute('content', og);
-
   const [rep, stake, board] = await Promise.allSettled([
     getJson(`/workers/${encodeURIComponent(address)}/reputation`),
     getJson(`/workers/${encodeURIComponent(address)}/stake`),
