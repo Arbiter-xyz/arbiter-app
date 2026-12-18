@@ -7,6 +7,13 @@
   --border: #dcdce6;
   --accent: #5b4cf0;
   --muted: #5c5c70;
+  --chart-bar: #5144d4;
+  --chart-flag: #bf233a;
+  --chart-grid: #808098;
+  --chart-label: var(--muted);
+  --badge-resolved: #116633;
+  --badge-refunded: #843508;
+  --badge-pending: #392ba9;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -19,7 +26,10 @@
     --muted: #9494ac;
     --chart-bar: #8f84ff;
     --chart-flag: #ff6b75;
-    --chart-grid: #3a3a55;
+    --chart-grid: #777797;
+    --badge-resolved: #4ade80;
+    --badge-refunded: #fbbf24;
+    --badge-pending: #b7c3ff;
     --chart-label: #b4b4cc;
   }
 }
@@ -34,7 +44,10 @@
   --muted: #9494ac;
   --chart-bar: #8f84ff;
   --chart-flag: #ff6b75;
-  --chart-grid: #3a3a55;
+  --chart-grid: #777797;
+  --badge-resolved: #4ade80;
+  --badge-refunded: #fbbf24;
+  --badge-pending: #b7c3ff;
   --chart-label: #b4b4cc;
 }
 
@@ -234,24 +247,6 @@ button.secondary {
   font-size: 1.1rem;
 }
 
-.question-filters {
-  display: flex;
-  gap: 0.4rem;
-  margin-bottom: 0.5rem;
-}
-.question-filters input,
-.question-filters select {
-  padding: 0.45rem 0.6rem;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--fg);
-}
-.question-filters input {
-  flex: 1;
-  min-width: 0;
-}
-
 .question-list {
   display: flex;
   flex-direction: column;
@@ -288,9 +283,9 @@ button.secondary {
   font-weight: 700;
   white-space: nowrap;
 }
-.badge-resolved { background: color-mix(in srgb, var(--success) 20%, transparent); color: var(--success); }
-.badge-refunded { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
-.badge-pending { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+.badge-resolved { background: color-mix(in srgb, var(--success) 20%, transparent); color: var(--badge-resolved); }
+.badge-refunded { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--badge-refunded); }
+.badge-pending { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--badge-pending); }
 .answer-feedback { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.4rem; }
 .answer-feedback-btn { padding: 0.15rem 0.5rem; font-size: 0.85rem; }
 .answer-feedback-btn[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
@@ -314,7 +309,17 @@ button.secondary {
 }
 .accessibility-controls button { padding: 0.35rem 0.55rem; font-size: 0.8rem; }
 .accessibility-controls output { min-width: 5.5rem; }
-.admin-accessibility-controls { padding: 0.5rem 0.75rem; margin: 0; border-bottom: 1px solid var(--border); }
+
+.admin-chart svg { width: 100%; height: auto; }
+.admin-chart .bar { fill: var(--chart-bar); }
+.admin-chart .bar.flag {
+  fill: var(--chart-flag);
+  stroke: var(--fg);
+  stroke-width: 2;
+  stroke-dasharray: 4 2;
+}
+.admin-chart .grid { stroke: var(--chart-grid); }
+.admin-chart text { fill: var(--chart-label); font-size: 12px; }
 
 /* The countdown remains visible because it conveys a deadline, not decoration.
    Removing the interpolation still honors reduced-motion preferences. */
@@ -562,47 +567,6 @@ fieldset label {
 [dir='rtl'] #backup-secret {
   direction: ltr; /* Stellar addresses/keys are always LTR */
   text-align: end;
-/* Drop zone (#135) — reusable, currently unused. Markup pattern:
-   <label class="drop-zone" data-state="idle|dragover|error">
-     <input type="file" hidden />
-     <span class="drop-zone-title">Drop a file or click to browse</span>
-     <span class="drop-zone-hint">PNG, JPG up to 5 MB</span>
-   </label>
-   Toggle data-state="dragover" from dragenter/dragleave handlers.
-   Uses theme tokens only, so light and dark branches both apply.
-   Demo: app/dropzone-demo.html */
-.drop-zone {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 1.5rem 1rem;
-  border: 2px dashed var(--border);
-  border-radius: 10px;
-  background: var(--panel);
-  color: var(--fg);
-  text-align: center;
-  cursor: pointer;
-  transition: border-color 0.15s, background-color 0.15s;
-}
-.drop-zone:hover,
-.drop-zone:focus-within {
-  border-color: var(--accent);
-}
-.drop-zone[data-state="dragover"] {
-  border-color: var(--accent);
-  border-style: solid;
-  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
-}
-.drop-zone[data-state="error"] {
-  border-color: #d64545;
-}
-.drop-zone-title {
-  font-weight: 600;
-}
-.drop-zone-hint {
-  font-size: 0.85rem;
-  color: var(--muted);
 }
 
 /* Wide tables scroll inside their panel on narrow screens (focusable region for keyboard users). */
