@@ -157,14 +157,11 @@ docker compose run --rm ask "What is the capital of France?" # sandbox question 
 Testnet secrets (optional) go in a root `.env`; they are never baked into `docker-compose.yml`.
 Watch activity live at `app/demo.html` (`npm run dev` in `app/`, uses the admin token).
 
-### Embeddable widget
+### Embeddable widgets
 
-```html
-<div data-arbiter-widget></div>
-<script src="https://<host>/widget.js" data-api-base="https://your-backend"></script>
-```
-
-Sandbox-only (`/oracle/sandbox` + poll `/oracle/:jobId`) — no payment, no chain, no signup.
+`landing/` ships two embeddable scripts: the sandbox "Ask Arbiter" box (`widget.js`)
+and a status badge (`status-widget.js`). Snippets, attributes, CSP needs and failure
+behaviour are in [docs/embedding-widgets.md](docs/embedding-widgets.md).
 
 ```sh
 cd app && npm install && npm run dev      # or: npm run build
