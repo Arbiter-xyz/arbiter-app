@@ -10,6 +10,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "node --check src/main.js",
+    "a11y": "node scripts/a11y-check.mjs",
     "test": "vitest run",
     "lint": "eslint .",
     "e2e": "playwright test",
