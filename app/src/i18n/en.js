@@ -1,5 +1,6 @@
 export default {
   usdc: '{amount} USDC',
+  'amount.unknown': '—',
   'lang.label': 'Language',
   'skip': 'Skip to main content',
   'console.tag': 'worker console',

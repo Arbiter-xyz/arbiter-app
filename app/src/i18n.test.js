@@ -28,3 +28,13 @@ test('forward-looking RTL locales without a catalog are still queryable', () => 
     assert.equal(availableLocales().includes(locale), false);
   }
 });
+
+// #671: missing/invalid amounts render as the placeholder, not "0.00 USDC".
+test('formatUsdc shows a placeholder for missing or invalid amounts', async () => {
+  const { formatUsdc } = await import('./i18n.js');
+  for (const v of [undefined, null, NaN, 'abc', '']) {
+    assert.equal(formatUsdc(v), '—', `for ${String(v)}`);
+  }
+  assert.equal(formatUsdc(0), '0.00 USDC');
+  assert.equal(formatUsdc('12.5'), '12.50 USDC');
+});
