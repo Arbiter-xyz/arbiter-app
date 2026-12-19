@@ -83,6 +83,14 @@ export function applyTranslations(root = document) {
       node.setAttribute(attr.trim(), t(key.trim()));
     }
   }
+  // #674/#675: copy with inline markup (<strong>, <code>). Only catalog
+  // strings are rendered this way, never user or backend data. Keys missing
+  // from the catalog leave the original markup in place.
+  for (const node of root.querySelectorAll('[data-i18n-html]')) {
+    const key = node.dataset.i18nHtml;
+    const msg = CATALOGS[locale]?.[key] ?? en[key];
+    if (typeof msg === 'string') node.innerHTML = msg;
+  }
 }
 
 const listeners = new Set();
