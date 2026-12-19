@@ -1,7 +1,7 @@
 import { openSecureLocalWallet } from './localWallet.js';
 import { createWalletKit, wireConnectButtons } from './wallet.js';
 import { subscribeQuestionStatus } from './statusChannel.js';
-import { initI18n, onLocaleChange, t, formatUsdc, formatNumber } from './i18n.js';
+import { initI18n, onLocaleChange, t, formatUsdc, formatNumber, formatSeconds } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
 import { describeStatus } from './questionStatus.js';
 import { renderFencedCode } from './codeBlocks.js';
@@ -170,12 +170,28 @@ async function switchIdentity(address, wallet = null) {
   }
   log(`Connected ${address}`);
   setSupportWallet(address);
+  // #673: never show the previous wallet's questions, spend or countdowns
+  // under the new address while its snapshot loads (or if signing fails).
+  clearCountdowns();
+  state.lastData = null;
+  state.items.clear();
+  const loading = document.createElement('li');
+  loading.className = 'muted small';
+  loading.textContent = t('dash.loading');
+  el.questionList.replaceChildren(loading);
+  for (const stat of document.querySelectorAll('#panel-dashboard [id^="stat-"]')) stat.textContent = '—';
   startLiveUpdates(); // fetches the initial snapshot
   setConnectButtonsBusy(false);
 }
 
 el.accountSelect?.addEventListener('change', () => switchIdentity(el.accountSelect.value));
 el.btnAddWallet?.addEventListener('click', () => el.btnConnect.click());
+// #674: "+ Add wallet" from the catalog.
+function translateAddWallet() {
+  if (el.btnAddWallet) el.btnAddWallet.textContent = t('dash.addWallet');
+}
+translateAddWallet();
+onLocaleChange(translateAddWallet);
 
 // Live updates (issue #6): polling via statusChannel.js, which re-fetches the
 // snapshot on an interval, on tab refocus, and on Refresh.
@@ -327,7 +343,7 @@ function renderQuestionItem(q) {
     const answerEl = document.createElement('p');
     answerEl.className = 'q-answer';
     const answerLabel = document.createElement('strong');
-    answerLabel.textContent = 'Answer: ';
+    answerLabel.textContent = t('dash.answerLabel');
     answerEl.append(answerLabel, q.answer);
     left.append(answerEl);
   }
@@ -379,7 +395,9 @@ function renderCancelControls(q, cancellableUntil = q.cancellableUntil ?? q.canc
   const btnCancel = document.createElement('button');
   btnCancel.type = 'button';
   btnCancel.className = 'secondary';
-  btnCancel.textContent = 'Cancel';
+  btnCancel.textContent = t('dash.cancel');
+  // #674: each Cancel button names its question.
+  btnCancel.setAttribute('aria-label', t('dash.cancelQuestion', { question: q.question ?? q.questionId }));
 
   wrap.append(track, label, btnCancel);
 
@@ -395,7 +413,7 @@ function renderCancelControls(q, cancellableUntil = q.cancellableUntil ?? q.canc
     }
     const pct = Math.max(0, Math.min(100, (remainingMs / total) * 100));
     bar.style.width = `${pct}%`;
-    label.textContent = `You can cancel this for ${Math.ceil(remainingMs / 1000)}s`;
+    label.textContent = t('dash.cancelCountdown', { time: formatSeconds(Math.ceil(remainingMs / 1000)) });
   }
   tick();
   handle = setInterval(tick, 250);
@@ -420,7 +438,7 @@ function renderCancelControls(q, cancellableUntil = q.cancellableUntil ?? q.canc
         const badge = li.querySelector('.badge');
         if (badge) {
           badge.className = 'badge badge-refunded';
-          badge.textContent = 'cancelled';
+          badge.textContent = t('status.cancelled');
         }
       }
       log(`Cancelled question ${q.questionId}.`);
