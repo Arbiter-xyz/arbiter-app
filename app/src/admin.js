@@ -1,4 +1,5 @@
 import { truncateAddress, formatRatio } from './format.js';
+import { formatTimestamp } from './adminData.js';
 import { safeGet, safeSet, safeRemove } from './storage.js';
 import { snapshotViews } from './viewReset.js';
 
@@ -463,7 +464,7 @@ async function renderKyc() {
         td(truncateAddress(c.address), { title: c.address }),
         td(c.status || '—'),
         td(c.tier || '—'),
-        td(new Date(c.reportedAt).toLocaleString(), { className: 'muted small' }),
+        td(formatTimestamp(c.reportedAt), { className: 'muted small' }),
       ]),
     ),
   );
@@ -485,7 +486,7 @@ async function renderPayouts() {
         td(truncateAddress(p.address), { title: p.address }),
         td(`${p.amount || '—'} ${p.assetCode || ''}`),
         td(p.status || '—'),
-        td(new Date(p.reportedAt).toLocaleString(), { className: 'muted small' }),
+        td(formatTimestamp(p.reportedAt), { className: 'muted small' }),
       ]),
     ),
   );
