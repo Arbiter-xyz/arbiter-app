@@ -62,7 +62,10 @@ export function formatNumber(n, opts) {
  * format the amount with 2–7 fraction digits (Stellar's precision) and
  * place the code per the catalog's `usdc` pattern. */
 export function formatUsdc(amount) {
-  const value = formatNumber(Number(amount) || 0, { minimumFractionDigits: 2, maximumFractionDigits: 7 });
+  // #671: a missing or unreadable amount is not a zero balance.
+  const n = amount === null || amount === undefined || amount === '' ? NaN : Number(amount);
+  if (!Number.isFinite(n)) return t('amount.unknown');
+  const value = formatNumber(n, { minimumFractionDigits: 2, maximumFractionDigits: 7 });
   return t('usdc', { amount: value });
 }
 
