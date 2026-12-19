@@ -1,5 +1,5 @@
 import { Networks } from '@creit.tech/stellar-wallets-kit';
-import { openSecureLocalWallet } from './localWallet.js';
+import { openSecureLocalWallet, lockedExportMessage } from './localWallet.js';
 import { createWalletKit, wireConnectButtons } from './wallet.js';
 import { consumeReferralCode } from './referral.js';
 import { initI18n, t } from './i18n.js';
@@ -341,6 +341,8 @@ el.btnQuickStart.addEventListener('click', async () => {
     showBackupPanel();
     log('Using a local, browser-held quick-start wallet (non-custodial — the key never leaves this browser).');
     if (localWallet.state === 'pending-backup') showBackupPanel();
+    // #260: remind users on every load that the fallback lock is weaker.
+    if (localWallet.state === 'locked-fallback') log(lockedExportMessage('locked-fallback'));
     await activateWallet(localWallet, address);
     setSupportWallet(address);
   } catch (err) {
@@ -385,10 +387,10 @@ el.btnRevealSecret.addEventListener('click', async () => {
 // payload — can read the secret again, only request signatures.
 el.btnBackupDone.addEventListener('click', async () => {
   if (!state.localWallet) return;
-  await state.localWallet.lockExport();
+  const lockState = await state.localWallet.lockExport();
   el.backupSecret.value = '';
   el.backup.classList.add('hidden');
-  log('Backup confirmed — the quick-start key is now locked in this browser and can no longer be exported.');
+  log(lockedExportMessage(lockState));
 });
 
 el.btnCopySecret.addEventListener('click', async () => {
