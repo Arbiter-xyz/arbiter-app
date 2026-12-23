@@ -6,6 +6,19 @@ be deterministic and never depend on live RPC or backend data. The visual suite
 serves the Vite production build locally, injects a representative populated
 state, and captures each app page in light and dark mode.
 
+## Coverage
+
+`playwright.visual.config.js` matches `**/*.visual.spec.js`, so every spec in
+`visual/` must use that suffix to be picked up by `npm run visual`.
+
+- `visual/app.visual.spec.js` — the app pages served from the main Vite build
+  (port 4173), captured in light and dark mode.
+- `visual/landing.visual.spec.js` — the landing page served from the second
+  Vite build (port 4174), captured in light and dark mode.
+
+Stubs only intercept routes the app actually calls; no stub targets a route the
+app does not request.
+
 ## Committed baselines
 
 Baselines live under `visual/__screenshots__/{projectName}/{arg}{ext}` (see

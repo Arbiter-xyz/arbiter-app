@@ -1,5 +1,5 @@
 import { truncateAddress, formatRatio } from './format.js';
-import { formatTimestamp } from './adminData.js';
+import { formatTimestamp, parseFraudThreshold } from './adminData.js';
 import { safeGet, safeSet, safeRemove } from './storage.js';
 import { snapshotViews } from './viewReset.js';
 import { parseLayout, sortViews, moveView, toggleHidden } from './adminLayout.js';
@@ -57,8 +57,7 @@ const FRAUD_THRESHOLD_KEY = 'arbiter-admin-fraud-threshold';
 const DEFAULT_FRAUD_THRESHOLD = 0.5;
 
 function getFraudThreshold() {
-  const raw = Number(safeGet(FRAUD_THRESHOLD_KEY));
-  return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : DEFAULT_FRAUD_THRESHOLD;
+  return parseFraudThreshold(safeGet(FRAUD_THRESHOLD_KEY), DEFAULT_FRAUD_THRESHOLD);
 }
 
 // Every table below renders data that traces back to caller-controlled
@@ -349,16 +348,47 @@ async function renderFraud() {
   renderFraudView();
 }
 
+function setFraudThresholdError(input, message) {
+  const errorEl = document.getElementById('fraud-threshold-error');
+  if (message) {
+    input.setAttribute('aria-invalid', 'true');
+    if (errorEl) {
+      errorEl.textContent = message;
+      errorEl.classList.remove('hidden');
+      input.setAttribute('aria-describedby', errorEl.id);
+    }
+  } else {
+    input.removeAttribute('aria-invalid');
+    input.removeAttribute('aria-describedby');
+    if (errorEl) {
+      errorEl.textContent = '';
+      errorEl.classList.add('hidden');
+    }
+  }
+}
+
 function renderFraudView() {
   const tbody = document.getElementById('fraud-body');
   const thresholdInput = document.getElementById('fraud-threshold');
-  thresholdInput.value = getFraudThreshold();
+  const currentThreshold = getFraudThreshold();
+  thresholdInput.value = currentThreshold;
+  setFraudThresholdError(thresholdInput, '');
   thresholdInput.onchange = () => {
-    const v = Number(thresholdInput.value);
-    if (Number.isFinite(v) && v >= 0 && v <= 1) {
-      safeSet(FRAUD_THRESHOLD_KEY, String(v));
-      renderFraud();
+    const raw = thresholdInput.value.trim();
+    if (raw === '') {
+      thresholdInput.value = currentThreshold;
+      setFraudThresholdError(thresholdInput, 'Enter a number between 0 and 1. The previous threshold is still in use.');
+      return;
     }
+    const v = Number(raw);
+    if (!Number.isFinite(v) || v < 0 || v > 1) {
+      thresholdInput.value = currentThreshold;
+      setFraudThresholdError(thresholdInput, 'Threshold must be a number between 0 and 1. The previous threshold is still in use.');
+      return;
+    }
+    setFraudThresholdError(thresholdInput, '');
+    safeSet(FRAUD_THRESHOLD_KEY, String(v));
+    renderFraud();
   };
   const workers = fraudWorkersCache || [];
   renderMatchRatioChart(

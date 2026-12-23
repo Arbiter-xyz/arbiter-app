@@ -6,7 +6,7 @@ import { initI18n, t, onLocaleChange } from './i18n.js';
 import { initA11y } from './a11y.js';
 import { StrKey } from '@stellar/stellar-sdk';
 import { buildStakeXdr, buildWithdrawXdr, buildWithdrawToXdr } from './contractCalls.js';
-import { stroopsFromUsdcInput } from './units.js';
+import { stroopsFromUsdcInput, boundAnchorWithdrawalAmount } from './units.js';
 import { validateWithdrawTarget } from './withdrawMemo.js';
 import { initBankWithdraw } from './anchor.js';
 import { dndPayload, inDndWindow } from './dnd.js';
@@ -651,6 +651,19 @@ async function ensureSession() {
   });
 }
 
+// #729: #worker-status and #btn-toggle hold live state, so they must be
+// rendered from state rather than left to applyTranslations()' static
+// [data-i18n] defaults. Re-run on every state change and on locale change.
+function renderOnlineStatus() {
+  const categories = state.online ? selectedCategories() : [];
+  el.workerStatus.textContent = state.online
+    ? categories.length
+      ? t('online.statusCategories', { categories: categories.join(', ') })
+      : t('online.statusAll')
+    : t('online.offline');
+  el.btnToggle.textContent = t(state.online ? 'online.goOffline' : 'online.go');
+}
+
 async function goOnline() {
   const token = await ensureSession();
   const categories = selectedCategories();
@@ -663,8 +676,7 @@ async function goOnline() {
   es.addEventListener('connected', () => {
     clearDispatchGrace();
     state.online = true;
-    el.workerStatus.textContent = categories.length ? t('online.statusCategories', { categories: categories.join(', ') }) : t('online.statusAll');
-    el.btnToggle.textContent = t('online.goOffline');
+    renderOnlineStatus();
     log(`Connected to dispatch channel${categories.length ? ` for [${categories.join(', ')}]` : ''}`);
   });
 
@@ -712,8 +724,7 @@ function goOffline() {
     state.eventSource = null;
   }
   state.online = false;
-  el.workerStatus.textContent = t('online.offline');
-  el.btnToggle.textContent = t('online.go');
+  renderOnlineStatus();
   el.question.classList.add('hidden');
   stopCountdown();
   log('Disconnected from dispatch channel');
@@ -838,10 +849,15 @@ el.btnRestoreDraft.addEventListener('click', () => {
 
 const PRACTICE_QUESTION = 'Practice: Is the sky blue on a clear day? (yes / no)';
 
+// #729: #practice-status is state-driven, so re-render it on locale change too.
+function renderPracticeStatus() {
+  el.practiceStatus.textContent = t(state.practice ? 'practice.on' : 'practice.off');
+}
+
 function setPracticeMode(on) {
   state.practice = on;
   el.btnPracticeToggle.setAttribute('aria-pressed', String(on));
-  el.practiceStatus.textContent = t(on ? 'practice.on' : 'practice.off');
+  renderPracticeStatus();
   if (on) {
     onQuestionReceived({ questionId: 'practice', question: PRACTICE_QUESTION, expiresInMs: 60_000 });
     state.currentQuestion.practice = true;
@@ -853,6 +869,13 @@ function setPracticeMode(on) {
 }
 
 el.btnPracticeToggle.addEventListener('click', () => setPracticeMode(!state.practice));
+
+// #729: re-render stateful text after a language switch instead of letting
+// applyTranslations() reset it to the markup default.
+onLocaleChange(() => {
+  renderOnlineStatus();
+  renderPracticeStatus();
+});
 
 el.answerForm.addEventListener('submit', async (evt) => {
   evt.preventDefault();
@@ -949,6 +972,9 @@ el.btnWithdraw.addEventListener('click', async () => {
     if (!owedRes.ok) throw new Error(`could not look up accrued balance: ${owedRes.status}`);
     const { owedStroops } = await owedRes.json();
     if (BigInt(owedStroops) <= 0n) throw new Error('nothing accrued to withdraw yet');
+    // #734: remember what the worker approved so the bank auto-relay can
+    // bound the anchor's requested amount against it.
+    state.approvedWithdrawAmount = owedStroops;
 
     // #682: for a payout to another address, check it can receive USDC and
     // get an explicit confirmation before any signature prompt. Own-address
@@ -999,10 +1025,28 @@ el.btnWithdraw.addEventListener('click', async () => {
 // showing manual "send this yourself" instructions. anchor.js falls back to
 // the manual instructions if this throws or isn't confident it has what it
 // needs.
-async function autoRelayWithdrawal({ amount, beneficiary, memo }) {
-  const amountStroops = stroopsFromUsdcInput(String(amount));
+//
+// #734: the anchor's SEP-24 response is untrusted input. Before building or
+// signing anything we bound the anchor's requested amount against both the
+// amount the worker approved in the withdraw flow and the worker's current
+// on-chain owed balance. A mismatch throws (never signs) and anchor.js shows
+// the manual instructions with the refusal reason.
+async function autoRelayWithdrawal({ amount, beneficiary, memo, approvedAmount }) {
+  const anchorStroops = stroopsFromUsdcInput(String(amount));
+  const approvedStroops = stroopsFromUsdcInput(String(approvedAmount));
+  boundAnchorWithdrawalAmount(anchorStroops, approvedStroops);
+
+  const owedRes = await fetch(`${BACKEND_URL}/workers/${state.address}/owed`);
+  if (!owedRes.ok) throw new Error(`could not verify accrued balance before auto-relay (${owedRes.status})`);
+  const { owedStroops } = await owedRes.json();
+  if (anchorStroops > BigInt(owedStroops)) {
+    throw new Error(
+      `anchor requested ${amount} USDC, which exceeds your accrued balance of ${owedStroops} stroops — auto-relay refused`,
+    );
+  }
+
   log(`Building withdraw_to() transaction for ${amount} USDC to the anchor…`);
-  const xdr = await buildWithdrawToXdr(state.address, beneficiary, amountStroops, memo);
+  const xdr = await buildWithdrawToXdr(state.address, beneficiary, anchorStroops, memo);
   const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
     address: state.address,
     networkPassphrase: Networks.TESTNET,
@@ -1015,7 +1059,7 @@ async function autoRelayWithdrawal({ amount, beneficiary, memo }) {
     body: JSON.stringify({
       xdr: signedTxXdr,
       workerAddress: state.address,
-      amountStroops: amountStroops.toString(),
+      amountStroops: anchorStroops.toString(),
       beneficiaryAddress: beneficiary,
       token,
     }),
@@ -1033,6 +1077,9 @@ initBankWithdraw({
   networkPassphrase: Networks.TESTNET,
   assetCode: USDC_ASSET_CODE,
   autoRelayWithdrawal,
+  // #734: the amount the worker approved in the withdraw flow, so the relay
+  // can bound the anchor's requested amount against it.
+  getApprovedAmount: () => state.approvedWithdrawAmount,
 });
 
 el.stakeForm.addEventListener('submit', async (evt) => {
