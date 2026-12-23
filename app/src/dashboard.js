@@ -201,7 +201,11 @@ onLocaleChange(translateAddWallet);
 // snapshot on an interval, on tab refocus, and on Refresh.
 function startLiveUpdates() {
   state.channel?.close();
-  state.channel = subscribeQuestionStatus({
+  // Drop the previous address's snapshot so its figures never show under the
+  // new one (issue #672).
+  state.lastData = null;
+  showLoadingState();
+  const channel = subscribeQuestionStatus({
     backendUrl: BACKEND_URL,
     address: state.address,
     getToken: ensureSession,
@@ -213,7 +217,62 @@ function startLiveUpdates() {
       el.liveStatus.textContent = t(connected ? 'dash.live' : 'dash.reconnecting');
     },
   });
-  state.channel.ready.catch((err) => log(`Could not load questions: ${err.message}`));
+  state.channel = channel;
+  channel.ready.catch((err) => {
+    log(`Could not load questions: ${err.message}`);
+    // Polling keeps retrying in the background; only surface the failure while
+    // nothing has loaded, and never for a channel we've since replaced.
+    if (state.channel === channel && !state.lastData) showLoadError(err);
+  });
+}
+
+// Before the first snapshot: placeholders for the stats, a loading message in
+// the list, and aria-busy so screen readers don't announce a fake empty state.
+function showLoadingState() {
+  el.statSpend.textContent = '—';
+  el.statCount.textContent = '—';
+  el.statSuccess.textContent = '—';
+  if (el.spendCalendarGrid && el.spendCalendarTotal) {
+    el.spendCalendarGrid.replaceChildren();
+    el.spendCalendarTotal.textContent = '';
+  }
+  showListMessage(t('dash.loading'), { busy: true });
+}
+
+function showLoadError(err) {
+  showListMessage(t('dash.loadFailed', { error: err.message }), { retry: true });
+}
+
+// Shared by the loading and error states: a single message item in the list,
+// optionally followed by a Retry button that re-runs the snapshot fetch.
+function showListMessage(message, { busy = false, retry = false } = {}) {
+  clearCountdowns();
+  state.items.clear();
+  el.questionList.setAttribute('aria-busy', String(busy));
+  el.questionList.replaceChildren();
+  const li = document.createElement('li');
+  li.className = 'muted small';
+  li.textContent = message;
+  if (retry) {
+    const btnRetry = document.createElement('button');
+    btnRetry.type = 'button';
+    btnRetry.className = 'secondary';
+    btnRetry.textContent = t('dash.retry');
+    btnRetry.addEventListener('click', retryLoad);
+    li.append(' ', btnRetry);
+  }
+  el.questionList.append(li);
+}
+
+async function retryLoad() {
+  const channel = state.channel;
+  if (!channel) return;
+  showListMessage(t('dash.loading'), { busy: true });
+  try {
+    await channel.resync();
+  } catch (err) {
+    if (state.channel === channel && !state.lastData) showLoadError(err);
+  }
 }
 
 // #681: end the in-memory session without a reload. Stops polling, forgets
@@ -289,13 +348,17 @@ function render(data) {
 function renderQuestionList() {
   const data = state.lastData;
   if (!data) return;
-  const questions = data.questions || [];
-  let emptyItem = el.questionList.querySelector('#question-list-empty');
-  if (!emptyItem) {
-    emptyItem = document.createElement('li');
-    emptyItem.id = 'question-list-empty';
-    emptyItem.className = 'muted small';
-    el.questionList.prepend(emptyItem);
+  clearCountdowns();
+  el.questionList.setAttribute('aria-busy', 'false');
+  el.questionList.innerHTML = '';
+  state.items.clear();
+  if (data.questions.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'muted small';
+    li.textContent = t('dash.empty');
+    li.textContent = t('dash.none');
+    el.questionList.appendChild(li);
+    return;
   }
   const emptyLabel = t(questions.length ? 'dash.none' : 'dash.empty');
   if (emptyItem.textContent !== emptyLabel) emptyItem.textContent = emptyLabel;
