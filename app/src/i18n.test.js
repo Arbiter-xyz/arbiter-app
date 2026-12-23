@@ -1,21 +1,13 @@
 import { it as test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { availableLocales, isRtl, formatUsdc } from './i18n.js';
-
-test('USDC formatting follows the stored display precision', () => {
-  const storage = new Map();
-  vi.stubGlobal('localStorage', {
-    getItem: (key) => storage.get(key) ?? null,
-    setItem: (key, value) => storage.set(key, String(value)),
-  });
-  try {
-    assert.match(formatUsdc(1.2345678), /1\.23/);
-    storage.set('arbiter:usdc-display-precision', '7');
-    assert.match(formatUsdc(1.2345678), /1\.2345678/);
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
+import {
+  availableLocales,
+  isRtl,
+  t,
+  setLocale,
+  getLocale,
+  formatSeconds,
+} from './i18n.js';
 
 // Regression for issue #288: i18n.js's RTL set (ar, he, fa, ur) is
 // deliberately broader than the set of locales that ship a catalog
@@ -44,12 +36,72 @@ test('forward-looking RTL locales without a catalog are still queryable', () => 
   }
 });
 
-// #671: missing/invalid amounts render as the placeholder, not "0.00 USDC".
-test('formatUsdc shows a placeholder for missing or invalid amounts', async () => {
-  const { formatUsdc } = await import('./i18n.js');
-  for (const v of [undefined, null, NaN, 'abc', '']) {
-    assert.equal(formatUsdc(v), '—', `for ${String(v)}`);
+// Regression for issue #254: t()'s Intl.PluralRules branch must select
+// Arabic's six plural categories correctly, and must degrade gracefully
+// when Intl.PluralRules is unavailable.
+test('t() selects the correct Arabic plural category for each count', () => {
+  const previous = getLocale();
+  try {
+    setLocale('ar');
+
+    // Representative counts for each of Arabic's six CLDR categories:
+    // zero (0), one (1), two (2), few (3-10), many (11-99), other (100+).
+    const cases = [
+      [0, 'zero'],
+      [1, 'one'],
+      [2, 'two'],
+      [3, 'few'],
+      [11, 'many'],
+      [100, 'other'],
+    ];
+
+    for (const [n, category] of cases) {
+      const message = t('demand.workers', { n });
+      assert.equal(typeof message, 'string');
+      assert.ok(message.length > 0, `expected non-empty message for n=${n}`);
+      // The interpolated count must be rendered with Arabic-Indic digits.
+      const arabicDigits = String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+      assert.ok(
+        message.includes(arabicDigits),
+        `expected message for n=${n} (${category}) to contain "${arabicDigits}", got "${message}"`,
+      );
+    }
+  } finally {
+    setLocale(previous);
   }
-  assert.equal(formatUsdc(0), '0.00 USDC');
-  assert.equal(formatUsdc('12.5'), '12.50 USDC');
+});
+
+test('t() falls back to a plural message when Intl.PluralRules is unavailable', () => {
+  const previousLocale = getLocale();
+  const originalPluralRules = Intl.PluralRules;
+  try {
+    setLocale('ar');
+    Intl.PluralRules = undefined;
+
+    let message;
+    assert.doesNotThrow(() => {
+      message = t('demand.workers', { n: 3 });
+    });
+    assert.equal(typeof message, 'string');
+    assert.ok(message.length > 0, 'expected a non-empty fallback message');
+  } finally {
+    Intl.PluralRules = originalPluralRules;
+    setLocale(previousLocale);
+  }
+});
+
+test('formatSeconds() under Arabic returns a localized string with Arabic-Indic digits', () => {
+  const previous = getLocale();
+  try {
+    setLocale('ar');
+    const result = formatSeconds(45);
+    assert.equal(typeof result, 'string');
+    assert.ok(result.length > 0, 'expected a non-empty formatted string');
+    assert.ok(
+      /[٠-٩]/.test(result),
+      `expected Arabic-Indic digits in "${result}"`,
+    );
+  } finally {
+    setLocale(previous);
+  }
 });

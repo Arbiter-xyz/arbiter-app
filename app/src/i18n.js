@@ -44,10 +44,22 @@ export const availableLocales = () => Object.keys(CATALOGS);
 
 /** t('key', {n: 3}) — `{name}` placeholders are interpolated; if the
  * message is an object keyed by plural category, `n` selects the form. */
+/** Selects a CLDR plural category for `n` in `loc`, falling back to an
+ * English-style rule when Intl.PluralRules is unavailable. */
+export function selectPluralCategory(n, loc = locale) {
+  const value = n ?? 0;
+  try {
+    if (typeof Intl !== 'undefined' && typeof Intl.PluralRules === 'function') {
+      return new Intl.PluralRules(loc).select(value);
+    }
+  } catch {}
+  return value === 1 ? 'one' : 'other';
+}
+
 export function t(key, vars = {}) {
   let msg = CATALOGS[locale][key] ?? en[key] ?? key;
   if (msg && typeof msg === 'object') {
-    const cat = new Intl.PluralRules(locale).select(vars.n ?? 0);
+    const cat = selectPluralCategory(vars.n, locale);
     msg = msg[cat] ?? msg.other;
   }
   return String(msg).replace(/\{(\w+)\}/g, (_, k) =>
