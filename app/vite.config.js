@@ -1,13 +1,14 @@
 import { defineConfig, loadEnv } from 'vite';
 import { resolve } from 'node:path';
 import {
-  resolveBackendUrl,
   htmlEnvFallbackPlugin,
   verifyNoUnreplacedHtmlEnvPlugin,
 } from './src/htmlEnvFallback.js';
+import { resolveBackendUrl, assertProductionConfig } from './src/config.js';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
+  assertProductionConfig(env, mode);
   const backendUrl = resolveBackendUrl(env, process.env);
 
   return {

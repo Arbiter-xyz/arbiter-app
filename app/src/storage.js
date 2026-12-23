@@ -40,6 +40,19 @@ export function safeSet(key, value, area = "local") {
   }
 }
 
+/** Every key in the store, or [] when storage is unavailable. */
+export function safeKeys(area = "local") {
+  try {
+    const s = store(area);
+    if (!s) return [];
+    const keys = [];
+    for (let i = 0; i < s.length; i++) keys.push(s.key(i));
+    return keys;
+  } catch {
+    return [];
+  }
+}
+
 /** Removes the key; a no-op when storage is unavailable. */
 export function safeRemove(key, area = "local") {
   try {

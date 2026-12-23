@@ -12,6 +12,8 @@ export default defineConfig({
     : {
         command: `npx vite build && npx vite preview --port ${PORT} --strictPort`,
         port: PORT,
+        // Test build only: no production backend URL is available here (issue #633).
+        env: { ALLOW_LOCAL_BACKEND: '1' },
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,
       },

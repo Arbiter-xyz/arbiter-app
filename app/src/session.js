@@ -1,7 +1,7 @@
 import { Networks } from '@creit.tech/stellar-wallets-kit';
 import { assertSignedBy } from './signing.js';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { BACKEND_URL } from './config.js';
 
 /** Proves control of an address once (a single signTransaction prompt,
  * same primitive already used for onboarding/staking — never signMessage,

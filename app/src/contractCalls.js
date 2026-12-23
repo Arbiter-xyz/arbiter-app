@@ -1,6 +1,6 @@
 import { Contract, TransactionBuilder, Address, nativeToScVal, rpc, Transaction, Memo, scValToNative } from '@stellar/stellar-sdk';
 
-const SOROBAN_RPC_URL = import.meta.env.VITE_SOROBAN_RPC_URL || 'https://soroban-testnet.stellar.org';
+import { SOROBAN_RPC_URL } from './config.js';
 const NETWORK_PASSPHRASE = import.meta.env.VITE_NETWORK_PASSPHRASE || 'Test SDF Network ; September 2015';
 const CONTRACT_ID = import.meta.env.VITE_ORACLE_CONTRACT_ID || '';
 

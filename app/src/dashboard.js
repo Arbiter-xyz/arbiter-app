@@ -19,7 +19,7 @@ import { initSessionReplay } from './sessionReplay.js';
 initErrorReporting('dashboard');
 initSessionReplay({ page: 'dashboard' });
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { BACKEND_URL } from './config.js';
 
 // See wallet.js for the module list and the connect/quick-start button
 // wiring shared with main.js (issue #19).

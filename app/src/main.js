@@ -12,8 +12,7 @@ import { initBankWithdraw } from './anchor.js';
 import { dndPayload, inDndWindow } from './dnd.js';
 import { initPwa } from './pwa.js';
 import { isNativeShell } from './platform.js';
-import { ACTIVITY_WEEKS, buildActivityCells, normalizeAnalytics, renderActivityHeatmap } from './activityHeatmap.js';
-import { createCategoryDemand } from './categoryDemand.js';
+import { clearDraft, loadDraft, pruneDrafts, saveDraft } from './answerDraft.js';
 
 initI18n();
 initPwa();
@@ -32,8 +31,8 @@ import { assertSignedBy } from './signing.js';
 initErrorReporting('main');
 initSessionReplay({ page: 'main' });
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
-const HORIZON_URL = import.meta.env.VITE_HORIZON_URL || 'https://horizon-testnet.stellar.org';
+import { BACKEND_URL, HORIZON_URL } from './config.js';
+import { checkBackendVersion } from './versionCheck.js';
 const USDC_ASSET_CODE = import.meta.env.VITE_USDC_ASSET_CODE || 'USDC';
 const USDC_ASSET_ISSUER = import.meta.env.VITE_USDC_ASSET_ISSUER || 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 
@@ -121,6 +120,7 @@ const el = {
 
 initI18n();
 initA11y();
+pruneDrafts();
 
 const state = {
   localWallet: null,
@@ -165,52 +165,31 @@ function log(message, options) {
 // forgiving, so this informs rather than gates: a mismatch never blocks
 // app usage.
 
-function showVersionMismatchNotice(reportedVersion) {
+// The compare logic lives in versionCheck.js (#628) so dashboard.js can share it.
+function showVersionMismatchNotice({ expected, reported }) {
   const banner = document.createElement('div');
   banner.id = 'backend-version-notice';
+  banner.className = 'backend-version-notice';
   banner.setAttribute('role', 'status');
-  banner.style.cssText = [
-    'position:fixed',
-    'top:0',
-    'left:0',
-    'right:0',
-    'z-index:9999',
-    'padding:8px 12px',
-    'background:#7a1f1f',
-    'color:#fff',
-    'font:13px/1.4 system-ui,sans-serif',
-    'text-align:center',
-  ].join(';');
   banner.textContent =
-    `Backend API version mismatch: this app expects v${COMPATIBLE_BACKEND_VERSION}, ` +
-    `but the backend reports v${reportedVersion}. Some features may not work as expected.`;
+    `Backend API version mismatch: this app expects v${expected}, ` +
+    `but the backend reports v${reported}. Some features may not work as expected.`;
   document.body.prepend(banner);
-}
-
-async function checkBackendVersion() {
-  try {
-    const res = await fetch(`${BACKEND_URL}/health`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    const reportedVersion = data.apiVersion ?? data.version;
-    if (reportedVersion == null) {
-      // Backend predates the /health version field; nothing to compare.
-      return;
-    }
-    if (String(reportedVersion) !== String(COMPATIBLE_BACKEND_VERSION)) {
-      showVersionMismatchNotice(reportedVersion);
-      log(`Backend API version mismatch: expected v${COMPATIBLE_BACKEND_VERSION}, got v${reportedVersion}`);
-    }
-  } catch (err) {
-    // Backend unreachable or malformed: don't block or alarm the user here;
-    // the existing request paths already surface connectivity problems.
-  }
+  log(`Backend API version mismatch: expected v${expected}, got v${reported}`);
 }
 
 // Run exactly once on startup (issue #150). Fire-and-forget: the check is
 // best-effort and never blocks app usage, and a mismatch only shows the
-// non-blocking banner above.
-checkBackendVersion();
+// non-blocking banner above. Wrapped in an async fn so reading the
+// COMPATIBLE_BACKEND_VERSION define can't throw during module evaluation.
+async function runBackendVersionCheck() {
+  await checkBackendVersion({
+    backendUrl: BACKEND_URL,
+    expected: COMPATIBLE_BACKEND_VERSION,
+    onMismatch: showVersionMismatchNotice,
+  });
+}
+runBackendVersionCheck();
 
 function showPanel(name) {
   for (const key of ['connect', 'onboard', 'online']) {
@@ -771,6 +750,7 @@ function startCountdown(totalMs) {
       stopCountdown();
       el.answerInput.disabled = true;
       el.btnAnswer.disabled = true;
+      if (state.currentQuestion && !state.currentQuestion.practice) clearDraft(state.currentQuestion.questionId);
       log('Question window expired');
     }
   }, 100);
@@ -786,27 +766,9 @@ function stopCountdown() {
 // --- Answer counter + per-question draft (#487) ---------------------------
 
 const ANSWER_MAX_LEN = 400; // matches the input's maxlength
-const DRAFT_KEY_PREFIX = 'arbiter.draft.';
 
 function updateAnswerCount() {
   el.answerCount.textContent = `${el.answerInput.value.length} / ${ANSWER_MAX_LEN}`;
-}
-
-function loadDraft(questionId) {
-  try {
-    return localStorage.getItem(DRAFT_KEY_PREFIX + questionId) || null;
-  } catch {
-    return null;
-  }
-}
-
-function saveDraft(questionId, text) {
-  try {
-    if (text) localStorage.setItem(DRAFT_KEY_PREFIX + questionId, text);
-    else localStorage.removeItem(DRAFT_KEY_PREFIX + questionId);
-  } catch {
-    // storage blocked — drafts just won't persist
-  }
 }
 
 el.answerInput.addEventListener('input', () => {
@@ -870,11 +832,12 @@ el.answerForm.addEventListener('submit', async (evt) => {
       log('Session expired or invalid — go offline and back online to re-authenticate.');
     } else if (res.status === 409) {
       log('Answer rejected — question already closed, expired, or already answered');
+      clearDraft(q.questionId);
     } else if (!res.ok) {
       throw new Error(`unexpected status ${res.status}`);
     } else {
       log(`Answer submitted: "${answer}"`);
-      saveDraft(q.questionId, '');
+      clearDraft(q.questionId);
     }
   } catch (err) {
     log(`Answer submission failed: ${err.message}`);

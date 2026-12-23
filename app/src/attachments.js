@@ -5,7 +5,7 @@
 // The payer then passes `attachmentId` alongside {question, tier, category}.
 // Questions without an attachment are unchanged (backward compatible).
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { BACKEND_URL } from './config.js';
 
 export const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
 export const ALLOWED_ATTACHMENT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];

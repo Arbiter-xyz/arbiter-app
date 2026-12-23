@@ -3,7 +3,7 @@
 import { StrKey } from '@stellar/stellar-sdk';
 import { truncateAddress, formatRatio } from './format.js';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { BACKEND_URL } from './config.js';
 
 const $ = (id) => document.getElementById(id);
 

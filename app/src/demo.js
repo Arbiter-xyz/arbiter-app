@@ -1,14 +1,13 @@
 // Live demo feed. Rather than instrumenting worker-sim.js/ask.js, this
 // polls the backend's existing GET /admin/transactions and GET
-// /admin/workers (admin.js's fetchAdmin pattern and token) and turns the
+// /admin/workers (adminApi.js's fetchAdmin and token) and turns the
 // diff between polls into dispatch / answer / settlement events. Tradeoff:
 // events are only as fresh as POLL_MS and per-worker answers are inferred
 // from totalAnswers increments, not tied to a specific question.
-import { safeGet, safeSet, safeRemove } from './storage.js';
-import { fetchAllPages } from './adminPages.js';
+import { safeRemove } from './storage.js';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
-const TOKEN_KEY = 'arbiter-admin-token';
+import { BACKEND_URL } from './config.js';
+import { ADMIN_TOKEN_KEY, createAdminClient } from './adminApi.js';
 const POLL_MS = 2_000;
 const MAX_BACKOFF_MS = 30_000;
 const MAX_EVENTS = 200;
@@ -38,18 +37,10 @@ function pushEvent(kind, label, text) {
   while (feed.children.length > MAX_EVENTS) feed.lastChild.remove();
 }
 
-async function fetchAdmin(path) {
-  const res = await fetch(`${BACKEND_URL}${path}`, {
-    headers: { Authorization: `Bearer ${safeGet(TOKEN_KEY, 'session')}` },
-  });
-  if (res.status === 401) {
-    safeRemove(TOKEN_KEY, 'session');
-    showLogin('That token was rejected — try again.');
-    throw new Error('unauthorized');
-  }
-  if (!res.ok) throw new Error(`backend returned ${res.status}`);
-  return res.json();
-}
+const { fetchAdmin, getToken, setToken } = createAdminClient({
+  backendUrl: BACKEND_URL,
+  onUnauthorized: () => showLogin('That token was rejected — try again.'),
+});
 
 function diffTransactions(transactions) {
   // Oldest first so the feed reads in order.
@@ -130,7 +121,7 @@ function start() {
 
 document.getElementById('demo-login').addEventListener('submit', (e) => {
   e.preventDefault();
-  if (!safeSet(TOKEN_KEY, document.getElementById('demo-token').value.trim(), 'session')) {
+  if (!setToken(document.getElementById('demo-token').value.trim())) {
     showLogin("Couldn't keep the token — browser storage is blocked. Allow site data and try again.");
     return;
   }
@@ -140,6 +131,6 @@ document.getElementById('btn-clear').addEventListener('click', () => {
   document.getElementById('demo-feed').replaceChildren();
 });
 
-safeRemove(TOKEN_KEY); // #454: drop a token an older build left in localStorage
-if (safeGet(TOKEN_KEY, 'session')) start();
+safeRemove(ADMIN_TOKEN_KEY); // #454: drop a token an older build left in localStorage
+if (getToken()) start();
 else showLogin();

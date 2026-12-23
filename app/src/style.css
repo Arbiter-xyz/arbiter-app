@@ -60,6 +60,20 @@
 .theme-toggle { margin: 0.5rem 0; }
 .admin-nav .theme-toggle { margin: 0 0.5rem 1rem; }
 
+/* Non-blocking backend API version mismatch banner (issue #150, #628). */
+.backend-version-notice {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 9999;
+  padding: 8px 12px;
+  background: #7a1f1f;
+  color: #fff;
+  font: 13px/1.4 system-ui, sans-serif;
+  text-align: center;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;

@@ -22,7 +22,7 @@ import { safeGet, safeSet, safeRemove } from './storage.js';
 import { fetchWithTimeout } from './fetchTimeout.js';
 import { isSafeCheckoutUrl } from './checkoutUrl.js';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { BACKEND_URL } from './config.js';
 // #456: after a successful checkout, re-fetch the balance once more after
 // this long, since it's credited by the payment webhook, not the redirect.
 const CHECKOUT_REFRESH_MS = 5000;
