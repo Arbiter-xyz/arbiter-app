@@ -1,33 +1,38 @@
-import {
-  StellarWalletsKit,
-  WalletNetwork,
-  FreighterModule,
-  LobstrModule,
-  xBullModule,
-  HanaModule,
-  AlbedoModule,
-  HotWalletModule,
-  LedgerModule,
-} from '@creit.tech/stellar-wallets-kit';
-import { createWalletKit } from './wallet.js';
-import { openSecureLocalWallet } from './localWallet.js';
-import { initI18n, t } from './i18n.js';
+import { Networks } from '@creit.tech/stellar-wallets-kit';
+import { openSecureLocalWallet, lockedExportMessage } from './localWallet.js';
+import { createWalletKit, wireConnectButtons } from './wallet.js';
+import { consumeReferralCode } from './referral.js';
+import { initI18n, t, onLocaleChange } from './i18n.js';
 import { initA11y } from './a11y.js';
 import { StrKey } from '@stellar/stellar-sdk';
 import { buildStakeXdr, buildWithdrawXdr, buildWithdrawToXdr } from './contractCalls.js';
 import { stroopsFromUsdcInput } from './units.js';
+import { validateWithdrawTarget } from './withdrawMemo.js';
 import { initBankWithdraw } from './anchor.js';
-import { initI18n, t } from './i18n.js';
+import { dndPayload, inDndWindow } from './dnd.js';
 import { initPwa } from './pwa.js';
 import { isNativeShell } from './platform.js';
+import { clearDraft, loadDraft, pruneDrafts, saveDraft } from './answerDraft.js';
 
 initI18n();
 initPwa();
 import { renderFencedCode } from './codeBlocks.js';
-import { ensureSession as ensureSharedSession } from './session.js';
+import { enrollBiometricUnlock, authorizeSecretReveal } from './biometricUnlock.js';
+import { createWorkerSession } from './session.js';
+import { initErrorReporting } from './errorReporting.js';
+import { initSessionReplay } from './sessionReplay.js';
+import { assertSignedBy } from './signing.js';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
-const HORIZON_URL = import.meta.env.VITE_HORIZON_URL || 'https://horizon-testnet.stellar.org';
+// Client-side telemetry (issues #106/#107). Both are no-ops unless the
+// matching env var is set at build time, and both scrub/mask sensitive
+// fields before anything leaves the browser (sendDefaultPii: false,
+// beforeSend scrubbers in errorReporting.js; named block/mask selector
+// lists in sessionReplay.js).
+initErrorReporting('main');
+initSessionReplay({ page: 'main' });
+
+import { BACKEND_URL, HORIZON_URL } from './config.js';
+import { checkBackendVersion } from './versionCheck.js';
 const USDC_ASSET_CODE = import.meta.env.VITE_USDC_ASSET_CODE || 'USDC';
 const USDC_ASSET_ISSUER = import.meta.env.VITE_USDC_ASSET_ISSUER || 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 
@@ -60,6 +65,10 @@ const el = {
   answerForm: document.getElementById('answer-form'),
   answerInput: document.getElementById('answer-input'),
   answerSuggestedBadge: document.getElementById('answer-suggested-badge'),
+  answerCount: document.getElementById('answer-count'),
+  btnRestoreDraft: document.getElementById('btn-restore-draft'),
+  btnPracticeToggle: document.getElementById('btn-practice-toggle'),
+  practiceStatus: document.getElementById('practice-status'),
   btnAnswer: document.getElementById('btn-answer'),
   owedAmount: document.getElementById('owed-amount'),
   stakeAmount: document.getElementById('stake-amount'),
@@ -83,6 +92,7 @@ const el = {
   btnWithdrawBank: document.getElementById('btn-withdraw-bank'),
   bankWithdrawStatus: document.getElementById('bank-withdraw-status'),
   withdrawBeneficiaryInput: document.getElementById('withdraw-beneficiary-input'),
+  withdrawMemoInput: document.getElementById('withdraw-memo-input'),
   stakeForm: document.getElementById('stake-form'),
   stakeInput: document.getElementById('stake-input'),
   btnStake: document.getElementById('btn-stake'),
@@ -96,10 +106,21 @@ const el = {
   recoveryThreshold: document.getElementById('recovery-threshold'),
   recoveryShareCount: document.getElementById('recovery-share-count'),
   recoveryInput: document.getElementById('recovery-input'),
+  // #683 lock confirmation, #681 disconnect
+  btnBackupLock: document.getElementById('btn-backup-lock'),
+  backupLockHint: document.getElementById('backup-lock-hint'),
+  backupLockConfirm: document.getElementById('backup-lock-confirm'),
+  btnBackupLockCancel: document.getElementById('btn-backup-lock-cancel'),
+  btnDisconnect: document.getElementById('btn-disconnect'),
+  withdrawConfirm: document.getElementById('withdraw-confirm'),
+  withdrawConfirmText: document.getElementById('withdraw-confirm-text'),
+  btnWithdrawConfirm: document.getElementById('btn-withdraw-confirm'),
+  btnWithdrawCancel: document.getElementById('btn-withdraw-cancel'),
 };
 
 initI18n();
 initA11y();
+pruneDrafts();
 
 const state = {
   localWallet: null,
@@ -108,18 +129,6 @@ const state = {
   // downstream needs to know which one is active.
   activeWallet: null,
   address: null,
-  get identity() {
-    return this.identities.get(this.address) || null;
-  },
-  get activeWallet() {
-    return this.identity?.wallet || null;
-  },
-  get sessionToken() {
-    return this.identity?.sessionToken || null;
-  },
-  get sessionExpiresAt() {
-    return this.identity?.sessionExpiresAt || 0;
-  },
   online: false,
   eventSource: null,
   currentQuestion: null,
@@ -128,17 +137,23 @@ const state = {
   sessionExpiresAt: 0,
   pushSubscription: null,
   lastDraft: null,
+  practice: false,
 };
 
 const notify = createNotificationCenter({ mount: document.querySelector('header'), storageKey: 'arbiter-worker-notifications' });
 
-/** Activity-log entry; also mirrored into the header bell (issue #133). */
-function log(message) {
-  const li = document.createElement('li');
-  const time = new Date().toLocaleTimeString();
-  li.textContent = `[${time}] ${message}`;
-  el.log.prepend(li);
-  notify(message);
+/** Activity-log entry; also mirrored into the header bell (issue #133),
+ * except for content passed with a separate `notification` text (#465). */
+const activityLog = createActivityLog({
+  write(line) {
+    const li = document.createElement('li');
+    li.textContent = line;
+    el.log.prepend(li);
+  },
+  notify,
+});
+function log(message, options) {
+  activityLog(message, options);
 }
 
 // --- Backend API version check (issue #150) -------------------------------
@@ -150,171 +165,80 @@ function log(message) {
 // forgiving, so this informs rather than gates: a mismatch never blocks
 // app usage.
 
-function showVersionMismatchNotice(reportedVersion) {
+// The compare logic lives in versionCheck.js (#628) so dashboard.js can share it.
+function showVersionMismatchNotice({ expected, reported }) {
   const banner = document.createElement('div');
   banner.id = 'backend-version-notice';
+  banner.className = 'backend-version-notice';
   banner.setAttribute('role', 'status');
-  banner.style.cssText = [
-    'position:fixed',
-    'top:0',
-    'left:0',
-    'right:0',
-    'z-index:9999',
-    'padding:8px 12px',
-    'background:#7a1f1f',
-    'color:#fff',
-    'font:13px/1.4 system-ui,sans-serif',
-    'text-align:center',
-  ].join(';');
   banner.textContent =
-    `Backend API version mismatch: this app expects v${COMPATIBLE_BACKEND_VERSION}, ` +
-    `but the backend reports v${reportedVersion}. Some features may not work as expected.`;
+    `Backend API version mismatch: this app expects v${expected}, ` +
+    `but the backend reports v${reported}. Some features may not work as expected.`;
   document.body.prepend(banner);
+  log(`Backend API version mismatch: expected v${expected}, got v${reported}`);
 }
 
-async function checkBackendVersion() {
-  try {
-    const res = await fetch(`${BACKEND_URL}/health`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    const reportedVersion = data.apiVersion ?? data.version;
-    if (reportedVersion == null) {
-      // Backend predates the /health version field; nothing to compare.
-      return;
-    }
-    if (String(reportedVersion) !== String(COMPATIBLE_BACKEND_VERSION)) {
-      showVersionMismatchNotice(reportedVersion);
-      log(`Backend API version mismatch: expected v${COMPATIBLE_BACKEND_VERSION}, got v${reportedVersion}`);
-    }
-  } catch (err) {
-    // Backend unreachable or malformed: don't block or alarm the user here;
-    // the existing request paths already surface connectivity problems.
-  }
+// Run exactly once on startup (issue #150). Fire-and-forget: the check is
+// best-effort and never blocks app usage, and a mismatch only shows the
+// non-blocking banner above. Wrapped in an async fn so reading the
+// COMPATIBLE_BACKEND_VERSION define can't throw during module evaluation.
+async function runBackendVersionCheck() {
+  await checkBackendVersion({
+    backendUrl: BACKEND_URL,
+    expected: COMPATIBLE_BACKEND_VERSION,
+    onMismatch: showVersionMismatchNotice,
+  });
 }
+runBackendVersionCheck();
 
 function showPanel(name) {
   for (const key of ['connect', 'onboard', 'online']) {
     el[key].classList.toggle('hidden', key !== name);
   }
   el.earnings.classList.toggle('hidden', name !== 'online');
+  if (name === 'online') categoryDemand.start();
+  else categoryDemand.stop();
 }
 
 function selectedCategories() {
   return [...el.categoryPicker.querySelectorAll('input[type=checkbox]:checked')].map((c) => c.value);
 }
 
-// --- Live category-demand heatmap (issue #77) -----------------------------
-//
-// Reads the same smoothed per-category online-worker counts dispatch.js
-// already computes internally (getSmoothedOnlineWorkerCount() /
-// computeSmoothedCount()) via GET /categories/demand, and paints a small
-// bar next to each category checkbox so a worker can see which topics are
-// short on workers before going online. Degrades gracefully (bars hidden,
-// no broken UI) when the backend is unreachable, matching the trustLive
-// pattern in landing/script.js.
+// --- Live category-demand heatmap (issue #77, module in categoryDemand.js #625) ---
+// Polling runs only while the online panel is visible; showPanel() starts/stops it.
 
-const DEMAND_REFRESH_MS = 30_000;
-let demandRefreshHandle = null;
-
-function demandBarFor(category) {
-  const label = el.categoryPicker.querySelector(`label[data-category="${category}"]`);
-  return label ? label.querySelector('.category-demand-bar') : null;
-}
-
-function renderCategoryDemand(demand) {
-  // demand: { [category]: smoothedOnlineWorkerCount }
-  const counts = Object.values(demand).filter((n) => Number.isFinite(n));
-  const max = counts.length ? Math.max(...counts, 1) : 1;
-  for (const input of el.categoryPicker.querySelectorAll('input[type=checkbox]')) {
-    const bar = demandBarFor(input.value);
-    if (!bar) continue;
-    const count = Number.isFinite(demand[input.value]) ? demand[input.value] : 0;
-    // Scarcity = demand: fewer online workers means a taller bar.
-    const scarcity = 1 - count / max;
-    bar.style.width = `${Math.round(scarcity * 100)}%`;
-    bar.title = t('demand.workersOnline', { count });
-    bar.title = t('demand.workers', { n: count });
-    // Non-colour cue (WCAG 1.4.1): a text label + border style per level,
-    // so urgency is readable without perceiving the bar's colour or width.
-    const level = scarcity >= 0.66 ? 'high' : scarcity >= 0.33 ? 'medium' : 'low';
-    const tag = bar.parentElement.querySelector('.demand-level');
-    if (tag) {
-      tag.hidden = false;
-      tag.dataset.level = level;
-      tag.textContent = t(`demand.${level}`);
-      tag.title = bar.title;
-    }
-  }
-}
-
-function clearCategoryDemand() {
-  for (const bar of el.categoryPicker.querySelectorAll('.category-demand-bar')) {
-    bar.style.width = '0%';
-    bar.removeAttribute('title');
-    const tag = bar.parentElement.querySelector('.demand-level');
-    if (tag) tag.hidden = true;
-  }
-}
-
-async function refreshCategoryDemand() {
-  try {
-    const res = await fetch(`${BACKEND_URL}/categories/demand`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    renderCategoryDemand(data.demand || {});
-  } catch (err) {
-    // Backend unreachable or malformed: hide the heatmap rather than
-    // leaving stale or broken bars in the picker.
-    clearCategoryDemand();
-  }
-}
-
-function startCategoryDemandPolling() {
-  if (demandRefreshHandle) return;
-  refreshCategoryDemand();
-  demandRefreshHandle = setInterval(refreshCategoryDemand, DEMAND_REFRESH_MS);
-}
-
-startCategoryDemandPolling();
+const categoryDemand = createCategoryDemand({
+  picker: el.categoryPicker,
+  backendUrl: BACKEND_URL,
+  t,
+});
 
 // A user clicking both connect options in quick succession could otherwise
 // let whichever resolves last silently overwrite the other's in-flight
 // state.activeWallet/state.address — guard against that race by disabling
 // both the instant either one starts, and only re-enabling on failure.
-function setConnectButtonsBusy(busy) {
-  el.btnConnect.disabled = busy;
-  el.btnQuickStart.disabled = busy;
-}
-
-el.btnConnect.addEventListener('click', async () => {
-  setConnectButtonsBusy(true);
-  // Extension/deep-link wallets mostly can't open from a wrapped WebView
-  // (issue #56); steer native-shell users to the local quick-start wallet.
-  if (isNativeShell()) log(t('log.inAppWallet'));
-  try {
-    await kit.openModal({
-      onWalletSelected: async (option) => {
-        kit.setWallet(option.id);
-        const { address } = await kit.getAddress();
-        el.backup.classList.add('hidden'); // backup/reveal only applies to the local quick-start wallet
-        await activateWallet(kit, address);
-      },
-      onClosed: (err) => {
-        setConnectButtonsBusy(false);
-        if (err) log(t('log.walletClosed', { error: err.message }));
-      },
-    });
-  } catch (err) {
-    setConnectButtonsBusy(false);
-    log(t('log.connectFailed', { error: err.message }));
-  }
-});
 // --- Wallet connect (extension) or quick start (local, non-custodial) -----
 // Module list + button wiring live in wallet.js, shared with dashboard.js
 // (issue #19). The one behavioral difference between the two pages — this
 // console shows the backup/reveal panel only for the local quick-start
 // wallet — is handled via the `quickStart` flag onActivated receives,
 // rather than a special case inside the shared helper.
+
+function setConnectButtonsBusy(busy) {
+  if (el.btnConnect) el.btnConnect.disabled = busy;
+  if (el.btnQuickStart) el.btnQuickStart.disabled = busy;
+}
+
+wireConnectButtons({
+  kit,
+  connectButton: el.btnConnect,
+  quickStartButton: null,
+  onActivated: async (wallet, address) => {
+    el.backup.classList.add('hidden');
+    await activateWallet(wallet, address);
+  },
+  onError: log,
+});
 
 el.btnQuickStart.addEventListener('click', async () => {
   setConnectButtonsBusy(true);
@@ -326,6 +250,8 @@ el.btnQuickStart.addEventListener('click', async () => {
     showBackupPanel();
     log('Using a local, browser-held quick-start wallet (non-custodial — the key never leaves this browser).');
     if (localWallet.state === 'pending-backup') showBackupPanel();
+    // #260: remind users on every load that the fallback lock is weaker.
+    if (localWallet.state === 'locked-fallback') log(lockedExportMessage('locked-fallback'));
     await activateWallet(localWallet, address);
     setSupportWallet(address);
   } catch (err) {
@@ -339,6 +265,7 @@ function showBackupPanel() {
   el.backupSecret.value = '••••••••••••••••••••••••••••••••••••••••••••••••••';
   el.backupSecret.type = 'password';
   el.backupCopyStatus.textContent = '';
+  enrollBiometricUnlock().catch(() => {});
   // Quick-start users only: the one step with irreversible financial risk.
   startTour('arbiter_tour_backup_seen', [
     {
@@ -351,7 +278,15 @@ function showBackupPanel() {
 
 el.btnRevealSecret.addEventListener('click', async () => {
   const revealed = el.backupSecret.type === 'password';
-  if (revealed) el.backupSecret.value = (await state.localWallet?.exportSecret()) || '';
+  if (revealed) {
+    const unlocked = await authorizeSecretReveal();
+    if (!unlocked) {
+      el.backupCopyStatus.textContent = 'Biometric verification was cancelled or failed.';
+      return;
+    }
+    el.backupSecret.value = (await state.localWallet?.exportSecret()) || '';
+    if (el.backupSecret.value) markBackupSeen();
+  }
   el.backupSecret.type = revealed ? 'text' : 'password';
   el.btnRevealSecret.textContent = t(revealed ? 'backup.hide' : 'backup.reveal');
   el.btnRevealSecret.setAttribute('aria-pressed', String(revealed));
@@ -362,21 +297,55 @@ el.btnRevealSecret.addEventListener('click', async () => {
 // payload — can read the secret again, only request signatures.
 el.btnBackupDone.addEventListener('click', async () => {
   if (!state.localWallet) return;
-  await state.localWallet.lockExport();
+  const lockState = await state.localWallet.lockExport();
   el.backupSecret.value = '';
   el.backup.classList.add('hidden');
-  log('Backup confirmed — the quick-start key is now locked in this browser and can no longer be exported.');
+  log(lockedExportMessage(lockState));
 });
 
 el.btnCopySecret.addEventListener('click', async () => {
+  const unlocked = await authorizeSecretReveal();
+  if (!unlocked) {
+    el.backupCopyStatus.textContent = 'Biometric verification was cancelled or failed.';
+    return;
+  }
   const secret = await state.localWallet?.exportSecret();
   if (!secret) return;
   try {
     await navigator.clipboard.writeText(secret);
     el.backupCopyStatus.textContent = t('backup.copied');
+    markBackupSeen();
   } catch (err) {
     el.backupCopyStatus.textContent = t('backup.copyFailed', { error: err.message });
   }
+});
+
+// #683: locking is a one-way door on user funds. The lock button stays
+// disabled until the secret was revealed or copied in this session, and
+// clicking it only opens a confirm step; btn-backup-done (above) is the
+// explicit "Yes, lock export" inside that step. Cancel leaves the key
+// exportable.
+function markBackupSeen() {
+  if (!el.btnBackupLock) return;
+  el.btnBackupLock.disabled = false;
+  el.backupLockHint?.classList.add('hidden');
+}
+
+function closeBackupLockConfirm() {
+  el.backupLockConfirm?.classList.add('hidden');
+  el.btnBackupLock?.classList.remove('hidden');
+  el.btnBackupLock?.focus();
+}
+
+el.btnBackupLock?.addEventListener('click', () => {
+  if (el.btnBackupLock.disabled) return;
+  el.btnBackupLock.classList.add('hidden');
+  el.backupLockConfirm.classList.remove('hidden');
+  el.btnBackupLockCancel.focus(); // safe default
+});
+el.btnBackupLockCancel?.addEventListener('click', closeBackupLockConfirm);
+el.backupLockConfirm?.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeBackupLockConfirm();
 });
 
 // --- Social recovery (client-side Shamir split, no backend involvement) ---
@@ -493,10 +462,15 @@ if (linkedQuestion) log(`Opened from a notification for question ${linkedQuestio
 // gap.
 
 async function activateWallet(wallet, address) {
+  if (state.address !== address || state.activeWallet !== wallet) {
+    state.sessionToken = null;
+    state.sessionExpiresAt = 0;
+  }
   state.activeWallet = wallet;
   state.address = address;
   log(`Connected wallet ${address}`);
   el.workerAddress.textContent = address;
+  el.btnDisconnect?.classList.remove('hidden');
   await routeAfterConnect();
   setConnectButtonsBusy(false);
 }
@@ -506,13 +480,50 @@ async function hasUsdcTrustline(address) {
   if (res.status === 404) return false; // account doesn't exist on-chain at all yet
   if (!res.ok) throw new Error(`Horizon returned ${res.status}`);
   const account = await res.json();
-  return (account.balances || []).some((b) => b.asset_code === USDC_ASSET_CODE);
-  if (res.status === 404) return false;
-  if (!res.ok) throw new Error(`Horizon returned ${res.status}`);
-  const account = await res.json();
   return (account.balances || []).some(
     (b) => b.asset_code === USDC_ASSET_CODE && b.asset_issuer === USDC_ASSET_ISSUER
   );
+}
+
+// #682: fail closed. A missing account, a missing trustline and a Horizon
+// outage all stop the withdraw before signing, each with its own message.
+async function assertCanReceiveUsdc(address) {
+  let res;
+  try {
+    res = await fetch(`${HORIZON_URL}/accounts/${address}`);
+  } catch (err) {
+    throw new Error(`couldn't check the payout address (Horizon unreachable: ${err.message}) — try again later`);
+  }
+  if (res.status === 404) {
+    throw new Error('payout address does not exist on the network yet — fund it and add a USDC trustline first');
+  }
+  if (!res.ok) throw new Error(`couldn't check the payout address (Horizon returned ${res.status}) — try again later`);
+  const account = await res.json();
+  const ok = (account.balances || []).some(
+    (b) => b.asset_code === USDC_ASSET_CODE && b.asset_issuer === USDC_ASSET_ISSUER
+  );
+  if (!ok) throw new Error('payout address has no USDC trustline for this issuer — add one before withdrawing to it');
+}
+
+// #682: inline confirm step showing the exact amount, full address and memo.
+function confirmWithdraw({ amountStroops, beneficiary, memo }) {
+  if (!el.withdrawConfirm) return Promise.resolve(false);
+  el.withdrawConfirmText.textContent =
+    `Send ${usdcFromStroops(amountStroops)} USDC to ${beneficiary} with memo: ${memo || 'none'}?`;
+  el.withdrawConfirm.classList.remove('hidden');
+  el.btnWithdrawCancel.focus();
+  return new Promise((resolve) => {
+    const done = (value) => {
+      el.withdrawConfirm.classList.add('hidden');
+      el.btnWithdrawConfirm.removeEventListener('click', onYes);
+      el.btnWithdrawCancel.removeEventListener('click', onNo);
+      resolve(value);
+    };
+    const onYes = () => done(true);
+    const onNo = () => done(false);
+    el.btnWithdrawConfirm.addEventListener('click', onYes);
+    el.btnWithdrawCancel.addEventListener('click', onNo);
+  });
 }
 
 async function routeAfterConnect() {
@@ -520,10 +531,6 @@ async function routeAfterConnect() {
     const ready = await hasUsdcTrustline(state.address);
     showPanel(ready ? 'online' : 'onboard');
     if (ready) {
-      refreshEarnings();
-      setInterval(refreshEarnings, 20_000);
-      startCategoryDemandPolling();
-      startCategoryDemandPolling();
       refreshEarnings();
       setInterval(refreshEarnings, 20_000);
     }
@@ -539,10 +546,14 @@ el.btnOnboard.addEventListener('click', async () => {
   el.btnOnboard.disabled = true;
   try {
     log('Building sponsored onboarding transaction…');
+    const referralCode = consumeReferralCode();
     const buildRes = await fetch(`${BACKEND_URL}/sponsor/onboard/build`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ address: state.address }),
+      body: JSON.stringify({
+        address: state.address,
+        ...(referralCode ? { referralCode } : {}),
+      }),
     });
     if (!buildRes.ok) throw new Error((await buildRes.json()).error || `build failed: ${buildRes.status}`);
     const { xdr } = await buildRes.json();
@@ -551,6 +562,7 @@ el.btnOnboard.addEventListener('click', async () => {
     const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
       address: state.address,
       networkPassphrase: Networks.TESTNET,
+      purpose: 'onboard',
     });
 
     log('Submitting sponsored onboarding transaction…');
@@ -564,7 +576,6 @@ el.btnOnboard.addEventListener('click', async () => {
 
     log(`Onboarded — account created and USDC trustline opened (tx ${hash}), zero XLM spent by you.`);
     showPanel('online');
-    startCategoryDemandPolling();
     refreshEarnings();
   } catch (err) {
     log(`Onboarding failed: ${err.message}`);
@@ -597,7 +608,12 @@ el.btnToggle.addEventListener('click', async () => {
  * expires. This exists because the backend now REQUIRES it for any
  * real-address workerId — see workerAuth.js. */
 async function ensureSession() {
-  if (state.sessionToken && Date.now() < state.sessionExpiresAt - 60_000) return state.sessionToken;
+  if (state.sessionToken && Date.now() < state.sessionExpiresAt - 60_000) {
+    window.dispatchEvent(
+      new CustomEvent('arbiter:session', { detail: { address: state.address, token: state.sessionToken } }),
+    );
+    return state.sessionToken;
+  }
 
   log('Proving control of your address (one signature)…');
   const challengeRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session/challenge`, { method: 'POST' });
@@ -606,7 +622,8 @@ async function ensureSession() {
 
   const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
     address: state.address,
-    networkPassphrase: WalletNetwork.TESTNET,
+    networkPassphrase: Networks.TESTNET,
+    purpose: 'session',
   });
 
   const sessionRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session`, {
@@ -618,6 +635,7 @@ async function ensureSession() {
   const { token, expiresAt } = await sessionRes.json();
   state.sessionToken = token;
   state.sessionExpiresAt = expiresAt;
+  window.dispatchEvent(new CustomEvent('arbiter:session', { detail: { address: state.address, token } }));
   log('Session established — you can answer questions as yourself, and only yourself.');
   return token;
   return ensureSharedSession({
@@ -645,8 +663,8 @@ async function goOnline() {
   es.addEventListener('connected', () => {
     clearDispatchGrace();
     state.online = true;
-    el.workerStatus.textContent = categories.length ? `online — ${categories.join(', ')}` : 'online — all topics';
-    el.btnToggle.textContent = 'Go offline';
+    el.workerStatus.textContent = categories.length ? t('online.statusCategories', { categories: categories.join(', ') }) : t('online.statusAll');
+    el.btnToggle.textContent = t('online.goOffline');
     log(`Connected to dispatch channel${categories.length ? ` for [${categories.join(', ')}]` : ''}`);
   });
 
@@ -694,23 +712,71 @@ function goOffline() {
     state.eventSource = null;
   }
   state.online = false;
-  el.workerStatus.textContent = 'offline';
-  el.btnToggle.textContent = 'Go online';
+  el.workerStatus.textContent = t('online.offline');
+  el.btnToggle.textContent = t('online.go');
   el.question.classList.add('hidden');
   stopCountdown();
   log('Disconnected from dispatch channel');
 }
 
+// #681: end the in-memory session without reloading. Stops every stream and
+// poll, forgets the session token and wallet, clears rendered personal data
+// and returns to the connect panel. A quick-start key stays in this browser
+// (removing it is a separate, destructive action).
+async function disconnectWallet() {
+  goOffline();
+  clearInterval(state.earningsHandle);
+  state.earningsHandle = null;
+  stopCategoryDemandPolling();
+  const wasQuickStart = state.activeWallet === state.localWallet && state.localWallet;
+  try {
+    if (!wasQuickStart && typeof state.activeWallet?.disconnect === 'function') {
+      await state.activeWallet.disconnect();
+    }
+  } catch {
+    // Not every wallet module supports disconnect; the local reset below is what matters.
+  }
+  Object.assign(state, {
+    activeWallet: null,
+    address: null,
+    currentQuestion: null,
+    sessionToken: null,
+    sessionExpiresAt: 0,
+    lastDraft: null,
+  });
+  el.workerAddress.textContent = '';
+  el.backupSecret.value = '';
+  for (const id of ['earnings-balance', 'earnings-owed', 'earnings-history', 'question-text']) {
+    const node = document.getElementById(id);
+    if (node) node.textContent = '';
+  }
+  document.querySelectorAll('main .panel').forEach((panel) => panel.classList.add('hidden'));
+  document.getElementById('panel-connect')?.classList.remove('hidden');
+  el.btnDisconnect?.classList.add('hidden');
+  setConnectButtonsBusy(false);
+  log(
+    wasQuickStart
+      ? 'Disconnected. Your quick-start key is still stored in this browser; clear this site\'s data to remove it.'
+      : 'Disconnected.',
+  );
+}
+
+el.btnDisconnect?.addEventListener('click', disconnectWallet);
+
 // --- Question / answer flow --------------------------------------------------
 
 function onQuestionReceived({ questionId, question, expiresInMs }) {
   state.currentQuestion = { questionId, deadlineAt: Date.now() + expiresInMs };
-  el.questionText.textContent = question;
+  renderFencedCode(el.questionText, question);
   el.answerInput.value = '';
   el.answerInput.disabled = false;
   el.btnAnswer.disabled = false;
+  updateAnswerCount();
+  state.lastDraft = loadDraft(questionId);
+  el.btnRestoreDraft.classList.toggle('hidden', !state.lastDraft);
   el.question.classList.remove('hidden');
-  log(`New question dispatched: "${question}"`);
+  // #465: the bell persists to localStorage, so it gets the id, not the text.
+  log(`New question dispatched: "${question}"`, { notification: `New question dispatched (id ${questionId})` });
   startCountdown(expiresInMs);
   alertNewQuestion({ questionId, question });
 }
@@ -727,12 +793,13 @@ function startCountdown(totalMs) {
     const secs = Math.ceil((totalMs - elapsed) / 1000);
     if (el.timerAnnounce && secs !== lastAnnounced && secs >= 0 && (secs % 10 === 0 || secs <= 5)) {
       lastAnnounced = secs;
-      el.timerAnnounce.textContent = secs > 0 ? `${secs} seconds remaining` : 'Time is up';
+      el.timerAnnounce.textContent = secs > 0 ? t('timer.remaining', { seconds: formatSeconds(secs) }) : t('timer.timeUp');
     }
     if (remaining <= 0) {
       stopCountdown();
       el.answerInput.disabled = true;
       el.btnAnswer.disabled = true;
+      if (state.currentQuestion && !state.currentQuestion.practice) clearDraft(state.currentQuestion.questionId);
       log('Question window expired');
     }
   }, 100);
@@ -745,11 +812,62 @@ function stopCountdown() {
   }
 }
 
+// --- Answer counter + per-question draft (#487) ---------------------------
+
+const ANSWER_MAX_LEN = 400; // matches the input's maxlength
+
+function updateAnswerCount() {
+  el.answerCount.textContent = `${el.answerInput.value.length} / ${ANSWER_MAX_LEN}`;
+}
+
+el.answerInput.addEventListener('input', () => {
+  updateAnswerCount();
+  const q = state.currentQuestion;
+  if (q && !q.practice) saveDraft(q.questionId, el.answerInput.value);
+});
+
+el.btnRestoreDraft.addEventListener('click', () => {
+  if (!state.lastDraft) return;
+  el.answerInput.value = state.lastDraft.slice(0, ANSWER_MAX_LEN);
+  updateAnswerCount();
+  el.btnRestoreDraft.classList.add('hidden');
+  el.answerInput.focus();
+});
+
+// --- Practice mode (#486): client-only sample question, no network --------
+
+const PRACTICE_QUESTION = 'Practice: Is the sky blue on a clear day? (yes / no)';
+
+function setPracticeMode(on) {
+  state.practice = on;
+  el.btnPracticeToggle.setAttribute('aria-pressed', String(on));
+  el.practiceStatus.textContent = t(on ? 'practice.on' : 'practice.off');
+  if (on) {
+    onQuestionReceived({ questionId: 'practice', question: PRACTICE_QUESTION, expiresInMs: 60_000 });
+    state.currentQuestion.practice = true;
+  } else if (state.currentQuestion?.practice) {
+    state.currentQuestion = null;
+    stopCountdown();
+    el.question.classList.add('hidden');
+  }
+}
+
+el.btnPracticeToggle.addEventListener('click', () => setPracticeMode(!state.practice));
+
 el.answerForm.addEventListener('submit', async (evt) => {
   evt.preventDefault();
   const q = state.currentQuestion;
   const answer = el.answerInput.value.trim();
   if (!q || !answer) return;
+
+  if (q.practice) {
+    // Never touches /app/answer, the chain, stake, or reputation.
+    log(`Practice answer recorded locally: "${answer}" (not submitted)`);
+    el.btnAnswer.disabled = true;
+    el.answerInput.disabled = true;
+    stopCountdown();
+    return;
+  }
 
   el.btnAnswer.disabled = true;
   el.answerInput.disabled = true;
@@ -763,10 +881,12 @@ el.answerForm.addEventListener('submit', async (evt) => {
       log('Session expired or invalid — go offline and back online to re-authenticate.');
     } else if (res.status === 409) {
       log('Answer rejected — question already closed, expired, or already answered');
+      clearDraft(q.questionId);
     } else if (!res.ok) {
       throw new Error(`unexpected status ${res.status}`);
     } else {
       log(`Answer submitted: "${answer}"`);
+      clearDraft(q.questionId);
     }
   } catch (err) {
     log(`Answer submission failed: ${err.message}`);
@@ -813,25 +933,45 @@ el.btnWithdraw.addEventListener('click', async () => {
     // Optional — leave blank to withdraw to your own address (the common
     // case). Fill it in to route the payout elsewhere (an exchange deposit
     // address, a cold wallet) without ever holding the funds at the signing
-    // key first.
+    // key first. Exchange deposit addresses usually require the memo below
+    // to credit the deposit — see the helper copy next to the input.
     const beneficiary = el.withdrawBeneficiaryInput.value.trim();
-    if (beneficiary && !StrKey.isValidEd25519PublicKey(beneficiary)) {
-      throw new Error('payout address is not a valid Stellar public key');
-    }
+    // Optional memo (issue #478): validated up front, before any network
+    // call or signing (see withdrawMemo.js).
+    const memoRaw = (el.withdrawMemoInput?.value || '').trim();
+    const { memo } = validateWithdrawTarget({
+      beneficiary,
+      memoRaw,
+      isValidPublicKey: (s) => StrKey.isValidEd25519PublicKey(s),
+    });
 
     const owedRes = await fetch(`${BACKEND_URL}/workers/${state.address}/owed`);
     if (!owedRes.ok) throw new Error(`could not look up accrued balance: ${owedRes.status}`);
     const { owedStroops } = await owedRes.json();
     if (BigInt(owedStroops) <= 0n) throw new Error('nothing accrued to withdraw yet');
 
+    // #682: for a payout to another address, check it can receive USDC and
+    // get an explicit confirmation before any signature prompt. Own-address
+    // withdrawals keep the one-click flow.
+    if (beneficiary && beneficiary !== state.address) {
+      await assertCanReceiveUsdc(beneficiary);
+      const confirmed = await confirmWithdraw({ amountStroops: owedStroops, beneficiary, memo: memoRaw });
+      if (!confirmed) {
+        log('Withdraw cancelled — nothing was signed.');
+        return;
+      }
+    }
+
     log('Building withdraw transaction…');
     const xdr = beneficiary
-      ? await buildWithdrawToXdr(state.address, beneficiary, owedStroops)
+      ? await buildWithdrawToXdr(state.address, beneficiary, owedStroops, memo)
       : await buildWithdrawXdr(state.address, owedStroops);
     const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
       address: state.address,
       networkPassphrase: Networks.TESTNET,
+      purpose: 'withdraw',
     });
+    assertSignedBy(signedTxXdr, state.address, Networks.TESTNET); // #680
     const res = await fetch(`${BACKEND_URL}/sponsor/withdraw`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -866,6 +1006,7 @@ async function autoRelayWithdrawal({ amount, beneficiary, memo }) {
   const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
     address: state.address,
     networkPassphrase: Networks.TESTNET,
+    purpose: 'withdraw',
   });
   const token = await ensureSession();
   const res = await fetch(`${BACKEND_URL}/sponsor/withdraw`, {
@@ -903,8 +1044,10 @@ el.stakeForm.addEventListener('submit', async (evt) => {
     const xdr = await buildStakeXdr(state.address, amountStroops);
     const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
       address: state.address,
-      networkPassphrase: WalletNetwork.TESTNET,
+      networkPassphrase: Networks.TESTNET,
+      purpose: 'stake',
     });
+    assertSignedBy(signedTxXdr, state.address, Networks.TESTNET); // #680
     const res = await fetch(`${BACKEND_URL}/sponsor/stake`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -917,17 +1060,6 @@ el.stakeForm.addEventListener('submit', async (evt) => {
     await refreshEarnings();
   } catch (err) {
     log(`Stake failed: ${err.message}`);
-  } finally {
-    el.btnStake.disabled = false;
-    state.activeWallet = wallet;
-    state.address = address;
-    el.workerAddress.textContent = address;
-    el.connect.classList.add('hidden');
-
-    const trusted = await hasUsdcTrustline(address);
-    showPanel(trusted ? 'online' : 'onboard');
-    if (trusted) startCategoryDemandPolling();
-    log(`Connected ${address}${trusted ? '' : ' — USDC trustline required before going online.'}`);
   } finally {
     el.btnStake.disabled = false;
   }
@@ -948,13 +1080,6 @@ if ('serviceWorker' in navigator) {
     .catch((err) => {
       log(`Service worker registration failed (push notifications unavailable): ${err.message}`);
     });
-}
-
-function urlBase64ToUint8Array(base64String) {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const raw = atob(base64);
-  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
 }
 
 // Issue #21: a page reload used to always show the HTML default "Off" status
@@ -1010,16 +1135,11 @@ if (el.btnEnablePush) {
       const res = await fetch(`${BACKEND_URL}/workers/${state.address}/push-subscribe`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subscription: subscription.toJSON(), categories: selectedCategories(), dnd: dndPayload(), token }),
+        body: JSON.stringify({ subscription: subscription.toJSON(), categories: selectedCategories(), dnd: dndPayload(dndPrefs), token }),
       });
       if (!res.ok) throw new Error((await res.json()).error || `subscribe failed: ${res.status}`);
 
       state.pushSubscription = subscription;
-      el.pushStatus.textContent = 'On — you may get notified for longer-timeout questions.';
-        body: JSON.stringify({ subscription: subscription.toJSON(), categories: selectedCategories(), token }),
-      });
-      if (!res.ok) throw new Error((await res.json()).error || `subscribe failed: ${res.status}`);
-
       el.pushStatus.textContent = 'On — you may get notified for longer-timeout questions.';
       el.btnEnablePush.textContent = 'Enabled';
       log('Push notifications enabled.');
@@ -1124,17 +1244,17 @@ function showDesktopNotification({ questionId, question }) {
 }
 
 function alertNewQuestion(q) {
-  if (inDndWindow()) return;
+  if (inDndWindow(dndPrefs)) return;
   playAlertSound();
   vibrateAlert();
   showDesktopNotification(q);
 }
 
 // --- Do-not-disturb hours (issue #66) ----------------------------------------
-// Entered in local time, sent to the backend as UTC "HH:MM" because it has
-// no notion of a worker's timezone. The same window also silences the
-// in-tab alerts above. Saving re-sends the existing push subscription so
-// the window stays editable after the initial subscribe.
+// Entered in local time; dnd.js sends the local window plus its IANA zone so a
+// DST change can't shift the stored window. The same window also silences the
+// in-tab alerts above. Saving re-sends the existing push subscription so the
+// window stays editable after the initial subscribe.
 
 const DND_PREFS_KEY = 'arbiter.dndPrefs';
 const dndPrefs = loadJson(DND_PREFS_KEY, { enabled: false, start: '00:00', end: '07:00' });
@@ -1142,37 +1262,32 @@ el.dndEnabled.checked = dndPrefs.enabled;
 el.dndStart.value = dndPrefs.start;
 el.dndEnd.value = dndPrefs.end;
 
-function minutesOf(hhmm) {
-  const [h, m] = hhmm.split(':').map(Number);
-  return h * 60 + m;
+// #667: mark the time inputs invalid (and point them at the status line)
+// when the window is zero-length, so screen readers hear why Save failed.
+function syncDndValidity() {
+  const invalid = el.dndEnabled.checked && (el.dndStart.value || '00:00') === (el.dndEnd.value || '07:00');
+  for (const input of [el.dndStart, el.dndEnd]) {
+    input.setAttribute('aria-invalid', String(invalid));
+    if (invalid) input.setAttribute('aria-describedby', 'dnd-status');
+    else input.removeAttribute('aria-describedby');
+  }
 }
-
-function localToUtc(hhmm) {
-  const mins = (((minutesOf(hhmm) + new Date().getTimezoneOffset()) % 1440) + 1440) % 1440;
-  return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
-}
-
-function dndPayload() {
-  if (!dndPrefs.enabled) return null;
-  return { startUtc: localToUtc(dndPrefs.start), endUtc: localToUtc(dndPrefs.end) };
-}
-
-function inDndWindow() {
-  if (!dndPrefs.enabled) return false;
-  const now = new Date();
-  const cur = now.getHours() * 60 + now.getMinutes();
-  const start = minutesOf(dndPrefs.start);
-  const end = minutesOf(dndPrefs.end);
-  // A window like 22:00 → 07:00 wraps past midnight.
-  return start <= end ? cur >= start && cur < end : cur >= start || cur < end;
-}
+el.btnDndSave.addEventListener('click', syncDndValidity);
+for (const input of [el.dndStart, el.dndEnd, el.dndEnabled]) input.addEventListener('change', syncDndValidity);
 
 el.btnDndSave.addEventListener('click', async () => {
+  const start = el.dndStart.value || '00:00';
+  const end = el.dndEnd.value || '07:00';
+  if (el.dndEnabled.checked && start === end) {
+    // inDndWindow() can never match a zero-length window.
+    el.dndStatus.textContent = t('dnd.sameTimes');
+    return;
+  }
   dndPrefs.enabled = el.dndEnabled.checked;
-  dndPrefs.start = el.dndStart.value || '00:00';
-  dndPrefs.end = el.dndEnd.value || '07:00';
+  dndPrefs.start = start;
+  dndPrefs.end = end;
   saveJson(DND_PREFS_KEY, dndPrefs);
-  el.dndStatus.textContent = 'Saved in this browser.';
+  el.dndStatus.textContent = t('dnd.savedLocal');
 
   if (!state.pushSubscription || !state.address) return;
   el.btnDndSave.disabled = true;
@@ -1181,60 +1296,25 @@ el.btnDndSave.addEventListener('click', async () => {
     const res = await fetch(`${BACKEND_URL}/workers/${state.address}/push-subscribe`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ subscription: state.pushSubscription.toJSON(), categories: selectedCategories(), dnd: dndPayload(), token }),
+      body: JSON.stringify({ subscription: state.pushSubscription.toJSON(), categories: selectedCategories(), dnd: dndPayload(dndPrefs), token }),
     });
     if (!res.ok) throw new Error((await res.json()).error || `update failed: ${res.status}`);
-    el.dndStatus.textContent = 'Saved — push notifications respect this window.';
+    el.dndStatus.textContent = t('dnd.savedPush');
   } catch (err) {
-    el.dndStatus.textContent = `Saved locally, but the push subscription was not updated: ${err.message}`;
+    el.dndStatus.textContent = t('dnd.pushFailed', { error: err.message });
   } finally {
     el.btnDndSave.disabled = false;
   }
 });
 
-// --- Earnings activity heatmap (issue #67) -----------------------------------
-// GitHub-contributions style: one cell per day, columns are weeks. Needs
-// GET /workers/:address/activity?days=N returning
-// { days: [{ date: 'YYYY-MM-DD', answers, matched }] } from per-answer
-// timestamps — cumulative rep: counters can't produce it. Days the backend
-// doesn't list are rendered as zero, never interpolated.
-
-const ACTIVITY_WEEKS = 26;
-
-function isoDate(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function renderActivityHeatmap(days) {
-  const byDate = new Map(days.map((d) => [d.date, d]));
-  const max = Math.max(1, ...days.map((d) => d.answers || 0));
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - start.getDay() - (ACTIVITY_WEEKS - 1) * 7); // align to a Sunday
-
-  const cells = [];
-  const today = new Date();
-  for (const d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) {
-    const key = isoDate(d);
-    const entry = byDate.get(key);
-    const answers = entry ? entry.answers || 0 : 0;
-    const cell = document.createElement('div');
-    cell.className = 'activity-cell';
-    cell.dataset.level = answers === 0 ? '0' : String(Math.min(4, Math.ceil((answers / max) * 4)));
-    cell.title = `${key}: ${answers} answer${answers === 1 ? '' : 's'}${entry ? `, ${entry.matched || 0} matched` : ''}`;
-    cells.push(cell);
-  }
-  el.activityGrid.replaceChildren(...cells);
-  const total = days.reduce((sum, d) => sum + (d.answers || 0), 0);
-  el.activityStatus.textContent = `${total} answer${total === 1 ? '' : 's'} in the last ${ACTIVITY_WEEKS} weeks`;
-}
+// --- Earnings activity heatmap (issue #67, grid logic in activityHeatmap.js #626) ---
 
 async function refreshActivityHeatmap() {
   try {
-    const res = await fetch(`${BACKEND_URL}/workers/${state.address}/activity?days=${ACTIVITY_WEEKS * 7}`);
+    const res = await fetch(`${BACKEND_URL}/workers/${state.address}/analytics?days=${ACTIVITY_WEEKS * 7 + 6}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const { days } = await res.json();
-    renderActivityHeatmap(Array.isArray(days) ? days : []);
+    const cells = buildActivityCells(normalizeAnalytics(await res.json()));
+    renderActivityHeatmap(el.activityGrid, el.activityStatus, cells);
   } catch {
     el.activityGrid.replaceChildren();
     el.activityStatus.textContent = 'Activity history is not available from this server yet.';

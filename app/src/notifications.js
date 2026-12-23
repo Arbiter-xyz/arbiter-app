@@ -26,6 +26,7 @@ export function createNotificationCenter({ mount, storageKey }) {
   const panel = wrap.querySelector('.notif-panel');
   const clearButton = wrap.querySelector('.notif-clear');
   const list = wrap.querySelector('.notif-list');
+  const clearBtn = wrap.querySelector('.notif-clear');
 
   function save() {
     try {
@@ -117,17 +118,6 @@ export function createNotificationCenter({ mount, storageKey }) {
     render();
   }
 
-  // Issue #271: surface the status channel's per-tab fallback (no
-  // navigator.locks) so users can tell "shared push" from "per-tab" mode.
-  function setChannelMode(mode) {
-    const perTab = mode === 'per-tab';
-    bell.classList.toggle('notif-per-tab', perTab);
-    bell.title = perTab
-      ? 'Live updates are per-tab (cross-tab sync unavailable in this browser)'
-      : 'Live updates are shared across tabs';
-    bell.setAttribute('aria-label', perTab ? 'Notifications (per-tab live updates)' : 'Notifications');
-  }
-
   function destroy() {
     bell.removeEventListener('click', onBellClick);
     clearButton.removeEventListener('click', onClearClick);
@@ -138,5 +128,5 @@ export function createNotificationCenter({ mount, storageKey }) {
   }
 
   render();
-  return { push, setChannelMode, destroy };
+  return { push, destroy };
 }

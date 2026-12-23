@@ -1,0 +1,16 @@
+# Deploy-level security headers (Netlify / Cloudflare Pages format).
+# Authoritative header config for the app. Vite copies app/public/ to dist/
+# root, so this file ships next to the built pages.
+#
+# frame-ancestors and report-uri are ignored in <meta> CSP, so they must be
+# sent as a response header. This rule intentionally carries only the
+# frame-ancestors directive: a second CSP header is intersected with the
+# meta policy, so it adds the clickjacking protection without touching the
+# script/connect/img origins that the meta policy already controls.
+
+/*
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()

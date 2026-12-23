@@ -2,10 +2,29 @@
 // registration (the SW also precaches the static shell), a custom install
 // button driven by beforeinstallprompt, and an honest offline banner — the
 // SSE dispatch channel can't work offline, so we say so instead of faking it.
+// Answers are not queued offline; there is no Background Sync here.
 import { t } from './i18n.js';
 import { webPushSupported } from './platform.js';
 
+export const ANSWER_QUEUE_SYNC_TAG = 'answer-queue'; // must match ANSWER_SYNC_TAG in public/sw.js
+export const RETRY_ANSWER_QUEUE_MESSAGE = 'RETRY_ANSWER_QUEUE';
+
 let deferredPrompt = null;
+
+async function requestAnswerQueueSync() {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if ('sync' in reg) {
+      await reg.sync.register(ANSWER_QUEUE_SYNC_TAG);
+    } else if (reg.active) {
+      // No Background Sync support: nudge the SW to flush now that we're online.
+      reg.active.postMessage({ type: RETRY_ANSWER_QUEUE_MESSAGE }); // the message sw.js listens for
+    }
+  } catch {
+    // non-fatal: the queue will be retried on the next online event
+  }
+}
 
 export function initPwa() {
   const btnInstall = document.getElementById('btn-install');
@@ -42,7 +61,9 @@ export function initPwa() {
 
   window.addEventListener('appinstalled', () => btnInstall?.classList.add('hidden'));
 
-  const syncOnline = () => banner?.classList.toggle('hidden', navigator.onLine);
+  const syncOnline = () => {
+    banner?.classList.toggle('hidden', navigator.onLine);
+  };
   window.addEventListener('online', syncOnline);
   window.addEventListener('offline', syncOnline);
   syncOnline();

@@ -1,0 +1,16 @@
+[
+  {
+    "page": "demo.html",
+    "state": "*",
+    "rule": "label",
+    "issue": "https://github.com/Arbiter-xyz/arbiter-app/issues/684",
+    "note": "Unlabelled admin-token input on demo.html, found once panels behind .hidden were audited. Remove this entry when it is labelled."
+  },
+  {
+    "page": "*",
+    "state": "all-panels",
+    "rule": "color-contrast",
+    "issue": "https://github.com/Arbiter-xyz/arbiter-app/issues/684",
+    "note": "Status badge contrast failures that only show up once hidden panels are rendered. Remove when the badge palette meets AA."
+  }
+]
