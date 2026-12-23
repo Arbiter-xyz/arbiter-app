@@ -7,9 +7,13 @@
   --border: #dcdce6;
   --accent: #5b4cf0;
   --muted: #5c5c70;
-  --warn: #b45309;
-  --success: #16a34a;
-  --on-accent: #ffffff;
+  --chart-bar: #5144d4;
+  --chart-flag: #bf233a;
+  --chart-grid: #808098;
+  --chart-label: var(--muted);
+  --badge-resolved: #116633;
+  --badge-refunded: #843508;
+  --badge-pending: #392ba9;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -23,7 +27,10 @@
     --warn: #fbbf24;
     --chart-bar: #8f84ff;
     --chart-flag: #ff6b75;
-    --chart-grid: #3a3a55;
+    --chart-grid: #777797;
+    --badge-resolved: #4ade80;
+    --badge-refunded: #fbbf24;
+    --badge-pending: #b7c3ff;
     --chart-label: #b4b4cc;
   }
 }
@@ -39,7 +46,10 @@
   --warn: #fbbf24;
   --chart-bar: #8f84ff;
   --chart-flag: #ff6b75;
-  --chart-grid: #3a3a55;
+  --chart-grid: #777797;
+  --badge-resolved: #4ade80;
+  --badge-refunded: #fbbf24;
+  --badge-pending: #b7c3ff;
   --chart-label: #b4b4cc;
 }
 
@@ -297,24 +307,6 @@ button.secondary {
   font-size: 1.1rem;
 }
 
-.question-filters {
-  display: flex;
-  gap: 0.4rem;
-  margin-bottom: 0.5rem;
-}
-.question-filters input,
-.question-filters select {
-  padding: 0.45rem 0.6rem;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--fg);
-}
-.question-filters input {
-  flex: 1;
-  min-width: 0;
-}
-
 .question-list {
   display: flex;
   flex-direction: column;
@@ -351,9 +343,9 @@ button.secondary {
   font-weight: 700;
   white-space: nowrap;
 }
-.badge-resolved { background: color-mix(in srgb, var(--success) 20%, transparent); color: var(--success); }
-.badge-refunded { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
-.badge-pending { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+.badge-resolved { background: color-mix(in srgb, var(--success) 20%, transparent); color: var(--badge-resolved); }
+.badge-refunded { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--badge-refunded); }
+.badge-pending { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--badge-pending); }
 .answer-feedback { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.4rem; }
 .answer-feedback-btn { padding: 0.15rem 0.5rem; font-size: 0.85rem; }
 .answer-feedback-btn[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
@@ -377,7 +369,17 @@ button.secondary {
 }
 .accessibility-controls button { padding: 0.35rem 0.55rem; font-size: 0.8rem; }
 .accessibility-controls output { min-width: 5.5rem; }
-.admin-accessibility-controls { padding: 0.5rem 0.75rem; margin: 0; border-bottom: 1px solid var(--border); }
+
+.admin-chart svg { width: 100%; height: auto; }
+.admin-chart .bar { fill: var(--chart-bar); }
+.admin-chart .bar.flag {
+  fill: var(--chart-flag);
+  stroke: var(--fg);
+  stroke-width: 2;
+  stroke-dasharray: 4 2;
+}
+.admin-chart .grid { stroke: var(--chart-grid); }
+.admin-chart text { fill: var(--chart-label); font-size: 12px; }
 
 /* The countdown remains visible because it conveys a deadline, not decoration.
    Removing the interpolation still honors reduced-motion preferences. */
@@ -389,4 +391,171 @@ button.secondary {
 /* ------------------------------------------------------------------ */
 /* Admin console —
 
-/* … truncated 70 chars — edit only what you need near the top … */
+.admin-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.admin-stat-grid .panel {
+  margin-top: 0;
+}
+
+.admin-stat-grid strong {
+  display: block;
+  font-size: 1.3rem;
+  margin-top: 0.2rem;
+}
+
+.leaderboard-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 1rem;
+  font-size: 0.9rem;
+}
+.leaderboard-table th {
+  text-align: start;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+.leaderboard-table td {
+  padding: 0.6rem;
+  border-bottom: 1px dashed var(--border);
+}
+.leaderboard-table tbody tr:hover {
+  background: color-mix(in srgb, var(--border) 25%, transparent);
+}
+.density-compact .leaderboard-table {
+  font-size: 0.8rem;
+  margin-top: 0.5rem;
+}
+.density-compact .leaderboard-table th,
+.density-compact .leaderboard-table td {
+  padding: 0.2rem 0.4rem;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.push-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.push-row p {
+  margin: 0.15rem 0 0;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+fieldset {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-top: 1rem;
+}
+
+fieldset label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-block: 0.35rem;
+  margin-inline: 0 0.75rem;
+  font-size: 0.9rem;
+}
+
+.timer-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+  overflow: hidden;
+  margin-bottom: 0.75rem;
+}
+
+.timer-bar {
+  height: 100%;
+  width: 100%;
+  background: var(--accent);
+  transition: width 0.1s linear;
+}
+
+#answer-form {
+  display: flex;
+  gap: 0.5rem;
+}
+
+#answer-input {
+  flex: 1;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+}
+
+/* Issue #33: marks an unreviewed, dispatched draft answer so a worker can't
+   mistake it for something already sent. Cleared as soon as they edit it. */
+#answer-input.answer-suggested {
+  border-color: var(--accent);
+  background: rgba(91, 76, 240, 0.08);
+}
+
+#log {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+#log li {
+  padding: 0.2rem 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+/* --- Locale picker, install button, offline banner (issues #57-#59) --- */
+.locale-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block-start: 0.5rem;
+}
+
+#btn-install {
+  margin-inline-start: 0;
+  margin-block-start: 0.5rem;
+}
+
+/* RTL: the timer bar shrinks toward the reading-start edge, matching the
+   mirrored layout. Everything else mirrors via logical properties + dir. */
+[dir='rtl'] .timer-track {
+  direction: rtl;
+}
+
+[dir='rtl'] #withdraw-beneficiary-input,
+[dir='rtl'] #backup-secret {
+  direction: ltr; /* Stellar addresses/keys are always LTR */
+  text-align: end;
+}
+
+/* Wide tables scroll inside their panel on narrow screens (focusable region for keyboard users). */
+.table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
