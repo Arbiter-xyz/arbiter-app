@@ -24,6 +24,7 @@ export function createNotificationCenter({ mount, storageKey }) {
   const bell = wrap.querySelector('.notif-bell');
   const badge = wrap.querySelector('.notif-badge');
   const panel = wrap.querySelector('.notif-panel');
+  const clearButton = wrap.querySelector('.notif-clear');
   const list = wrap.querySelector('.notif-list');
   const clearBtn = wrap.querySelector('.notif-clear');
 
@@ -76,8 +77,7 @@ export function createNotificationCenter({ mount, storageKey }) {
     }
     render();
     if (open) {
-      // Issue #524: move focus into the dialog so keyboard users land inside.
-      clearBtn.focus();
+      clearButton.focus();
     }
   }
 
@@ -92,9 +92,9 @@ export function createNotificationCenter({ mount, storageKey }) {
   function onDocumentClick(evt) {
     if (!wrap.contains(evt.target)) setOpen(false);
   }
-  function onKeydown(evt) {
-    // Issue #524: Escape closes the panel and returns focus to the bell.
-    if (evt.key === 'Escape' && !panel.classList.contains('hidden')) {
+  function onDocumentKeydown(evt) {
+    if ((evt.key === 'Escape' || evt.key === 'Esc') && !panel.classList.contains('hidden')) {
+      evt.preventDefault();
       setOpen(false);
       bell.focus();
     }
@@ -104,9 +104,9 @@ export function createNotificationCenter({ mount, storageKey }) {
   }
 
   bell.addEventListener('click', onBellClick);
-  clearBtn.addEventListener('click', onClearClick);
+  clearButton.addEventListener('click', onClearClick);
   document.addEventListener('click', onDocumentClick);
-  document.addEventListener('keydown', onKeydown);
+  document.addEventListener('keydown', onDocumentKeydown);
 
   // Push payloads the service worker relays to open tabs (see sw.js).
   navigator.serviceWorker?.addEventListener('message', onServiceWorkerMessage);
@@ -120,9 +120,9 @@ export function createNotificationCenter({ mount, storageKey }) {
 
   function destroy() {
     bell.removeEventListener('click', onBellClick);
-    clearBtn.removeEventListener('click', onClearClick);
+    clearButton.removeEventListener('click', onClearClick);
     document.removeEventListener('click', onDocumentClick);
-    document.removeEventListener('keydown', onKeydown);
+    document.removeEventListener('keydown', onDocumentKeydown);
     navigator.serviceWorker?.removeEventListener('message', onServiceWorkerMessage);
     wrap.remove();
   }
