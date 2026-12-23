@@ -57,7 +57,10 @@ export function startTour(key, steps) {
     highlighted?.classList.remove('tour-highlight');
     highlighted = step.target && !step.target.closest('.hidden') ? step.target : null;
     highlighted?.classList.add('tour-highlight');
-    highlighted?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    highlighted?.scrollIntoView({
+      block: 'center',
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    });
 
     box.innerHTML = '';
     const h = document.createElement('strong');
@@ -78,7 +81,7 @@ export function startTour(key, steps) {
     next.onclick = () => (++i < steps.length ? render() : close(true));
     row.append(skip, next);
     box.append(h, p, row);
-    next.focus();
+    next.focus({ preventScroll: true });
   }
 
   render();

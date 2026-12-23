@@ -1,6 +1,13 @@
 import { truncateAddress, formatRatio } from './format.js';
+import { formatTimestamp } from './adminData.js';
 import { safeGet, safeSet, safeRemove } from './storage.js';
 import { snapshotViews } from './viewReset.js';
+import { fetchAllPages } from './adminPages.js';
+
+// #676: every worker/payer, not just the backend's first page of 50.
+const allWorkers = () => fetchAllPages(fetchAdmin, '/admin/workers', 'workers');
+const allPayers = () => fetchAllPages(fetchAdmin, '/admin/payers', 'payers');
+const truncatedNote = (colspan, n) => emptyRow(colspan, `Showing the first ${n} only — the list was truncated.`);
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
 const TOKEN_KEY = 'arbiter-admin-token';
@@ -137,14 +144,14 @@ async function renderOverview() {
   const [fees, treasury, workers, payers] = await Promise.all([
     canFees ? fetchAdmin('/admin/fees') : null,
     canTreasury ? fetchAdmin('/admin/treasury') : null,
-    fetchAdmin('/admin/workers'),
-    fetchAdmin('/admin/payers'),
+    allWorkers(),
+    allPayers(),
   ]);
   document.getElementById('ov-fees').textContent = fees ? `${fees.totalFeeRevenue} USDC (${fees.resolvedCount})` : 'restricted';
   document.getElementById('ov-treasury-usdc').textContent = !treasury ? 'restricted' : treasury.configured ? `${treasury.usdcBalance}` : 'not configured';
   document.getElementById('ov-treasury-xlm').textContent = !treasury ? 'restricted' : treasury.configured ? `${treasury.xlmBalance}` : 'not configured';
-  document.getElementById('ov-workers').textContent = workers.workers.length;
-  document.getElementById('ov-payers').textContent = payers.payers.length;
+  document.getElementById('ov-workers').textContent = `${workers.items.length}${workers.truncated ? '+' : ''}`;
+  document.getElementById('ov-payers').textContent = `${payers.items.length}${payers.truncated ? '+' : ''}`;
 }
 
 // Pagination (issue #18): the backend's listTransactions({ limit, offset })
@@ -215,14 +222,14 @@ document.getElementById('btn-tx-load-more')?.addEventListener('click', loadMoreT
 
 async function renderWorkers() {
   const tbody = document.getElementById('workers-body');
-  const { workers } = await fetchAdmin('/admin/workers');
+  const { items: workers, truncated } = await allWorkers();
   if (workers.length === 0) {
     replaceRows(tbody, [emptyRow(6, 'No workers recorded yet.')]);
     return;
   }
   replaceRows(
     tbody,
-    workers.map((w) =>
+    [...(truncated ? [truncatedNote(6, workers.length)] : []), ...workers.map((w) =>
       row([
         td(truncateAddress(w.workerId), { title: w.workerId }),
         td(formatRatio(w.matchRatio)),
@@ -231,20 +238,20 @@ async function renderWorkers() {
         td(`${w.stake} USDC`),
         td(`${w.owed} USDC`),
       ]),
-    ),
+    )],
   );
 }
 
 async function renderPayers() {
   const tbody = document.getElementById('payers-body');
-  const { payers } = await fetchAdmin('/admin/payers');
+  const { items: payers, truncated } = await allPayers();
   if (payers.length === 0) {
     replaceRows(tbody, [emptyRow(5, 'No payers recorded yet.')]);
     return;
   }
   replaceRows(
     tbody,
-    payers.map((p) =>
+    [...(truncated ? [truncatedNote(5, payers.length)] : []), ...payers.map((p) =>
       row([
         td(truncateAddress(p.payerAddress), { title: p.payerAddress }),
         td(`${p.totalSpend} USDC`),
@@ -252,7 +259,7 @@ async function renderPayers() {
         td(p.settled),
         td(formatRatio(p.successRate)),
       ]),
-    ),
+    )],
   );
 }
 
@@ -359,7 +366,7 @@ function renderBlockchain() {
 // 10%). Colors come only from CSS classes backed by the --chart-* custom
 // properties in style.css, so the chart follows the light/dark theme.
 function svgEl(tag, attrs) {
-  const el = document.createElementNS(SVG_NS, tag);
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
   return el;
 }
@@ -407,7 +414,9 @@ function renderMatchRatioChart(container, ratios, flagBelow = 0.5) {
 let fraudWorkersCache = null;
 
 async function renderFraud() {
-  fraudWorkersCache = (await fetchAdmin('/admin/workers')).workers;
+  const { items, truncated } = await allWorkers();
+  fraudWorkersCache = items;
+  if (truncated) console.warn(`Fraud review: evaluating the first ${items.length} workers only (page cap reached).`);
   renderFraudView();
 }
 
@@ -463,7 +472,7 @@ async function renderKyc() {
         td(truncateAddress(c.address), { title: c.address }),
         td(c.status || '—'),
         td(c.tier || '—'),
-        td(new Date(c.reportedAt).toLocaleString(), { className: 'muted small' }),
+        td(formatTimestamp(c.reportedAt), { className: 'muted small' }),
       ]),
     ),
   );
@@ -485,7 +494,7 @@ async function renderPayouts() {
         td(truncateAddress(p.address), { title: p.address }),
         td(`${p.amount || '—'} ${p.assetCode || ''}`),
         td(p.status || '—'),
-        td(new Date(p.reportedAt).toLocaleString(), { className: 'muted small' }),
+        td(formatTimestamp(p.reportedAt), { className: 'muted small' }),
       ]),
     ),
   );

@@ -9,6 +9,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "storybook": "storybook dev -p 6006",
+    "build-storybook": "storybook build --quiet -o storybook-static",
     "check": "node --check src/main.js",
     "check:dom-refs": "node scripts/check-dom-refs.mjs",
     "test": "vitest run",

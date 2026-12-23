@@ -41,3 +41,23 @@ test('plural-form entries expose the same sub-keys in both locales', () => {
     }
   }
 });
+
+// Regression check for #254: t() selects a plural category via
+// Intl.PluralRules, and Arabic has six CLDR categories. Lock in that every
+// plural-form object in ar.js defines all six so category selection always
+// has a matching form to pick.
+const ARABIC_PLURAL_CATEGORIES = ['zero', 'one', 'two', 'few', 'many', 'other'];
+
+test('ar.js plural-form entries define all six Arabic CLDR plural categories', () => {
+  for (const key of keysOf(ar)) {
+    const arValue = ar[key];
+    if (arValue && typeof arValue === 'object' && !Array.isArray(arValue)) {
+      const missingCategories = ARABIC_PLURAL_CATEGORIES.filter((category) => !(category in arValue));
+      assert.deepEqual(
+        missingCategories,
+        [],
+        `ar.js's "${key}" is missing Arabic plural categor(ies): ${missingCategories.join(', ')}`,
+      );
+    }
+  }
+});
