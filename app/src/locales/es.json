@@ -39,7 +39,6 @@
   "cat.history": "Historia",
   "cat.general": "Cultura general",
   "demand.heading": "Demanda en vivo — categorías con pocos trabajadores ahora",
-  "demand.workersOnline": { "one": "{count} trabajador conectado ahora", "other": "{count} trabajadores conectados ahora" },
   "push.label": "Notificaciones push",
   "push.off": "Desactivadas — solo recibirás preguntas mientras esta pestaña esté abierta.",
   "push.enable": "Activar",
