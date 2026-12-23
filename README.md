@@ -182,6 +182,27 @@ node ask.js "What is the capital of France?"           # real on-chain flow
 Verified live against a real deployed contract on Stellar testnet — see
 `demo-agent/README.md` for the full walkthrough.
 
+## Deploy headers
+
+Response headers are not set by the app's HTML. The `<meta>` CSP cannot
+carry `frame-ancestors`, so clickjacking protection has to come from the
+host. The authoritative header config is `app/public/_headers`, which is
+in Netlify / Cloudflare Pages format and is copied to the build root by
+Vite. It sets `frame-ancestors 'none'`, `X-Frame-Options: DENY`,
+`nosniff`, a referrer policy and a minimal `Permissions-Policy`.
+
+The host must honour `_headers`. If you deploy somewhere else (for
+example Vercel, which reads `vercel.json`), port the same headers to that
+host's config and treat that file as authoritative instead. Verify after
+each deploy:
+
+```sh
+curl -sI https://<app-host>/ | grep -iE 'content-security-policy|x-frame-options|x-content-type-options'
+curl -sI https://<app-host>/admin.html | grep -iE 'content-security-policy|x-frame-options'
+```
+
+Vite dev/preview servers do not send these headers.
+
 ## Handsoff notes
 
 <!-- handsoff-issue-505 -->
