@@ -15,6 +15,7 @@
  */
 import en from './i18n/en.js';
 import ar from './i18n/ar.js';
+import { safeGet } from './storage.js';
 
 const CATALOGS = { en, ar };
 // RTL is intentionally broader than CATALOGS: he/fa/ur are forward-looking
@@ -77,7 +78,8 @@ export function formatUsdc(amount) {
   // #671: a missing or unreadable amount is not a zero balance.
   const n = amount === null || amount === undefined || amount === '' ? NaN : Number(amount);
   if (!Number.isFinite(n)) return t('amount.unknown');
-  const value = formatNumber(n, { minimumFractionDigits: 2, maximumFractionDigits: 7 });
+  const precision = safeGet(DISPLAY_PRECISION_KEY) === '7' ? 7 : 2;
+  const value = formatNumber(n, { minimumFractionDigits: precision, maximumFractionDigits: precision });
   return t('usdc', { amount: value });
 }
 
@@ -109,7 +111,10 @@ export function applyTranslations(root = document) {
 }
 
 const listeners = new Set();
-export const onLocaleChange = (fn) => listeners.add(fn);
+export const onLocaleChange = (fn) => {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+};
 
 export function setLocale(next) {
   if (!CATALOGS[next]) return;

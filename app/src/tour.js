@@ -1,6 +1,7 @@
 // Lightweight first-visit guided tour (issues #60, #61). Non-blocking: the
 // page stays fully usable underneath, and "Skip tour" dismisses it at any
 // step. Seen-state is a localStorage flag, same pattern as the local wallet.
+import { formatNumber, onLocaleChange, t } from './i18n.js';
 
 function seen(key) {
   try {
@@ -19,7 +20,7 @@ function markSeen(key) {
 }
 
 /**
- * Show `steps` ({ target: Element|null, title, text }) once per browser.
+ * Show `steps` ({ target: Element|null, titleKey, textKey }) once per browser.
  * Steps whose target is missing are shown centred on screen.
  */
 export function startTour(key, steps) {
@@ -35,12 +36,14 @@ export function startTour(key, steps) {
 
   let i = 0;
   let highlighted = null;
+  let stopLocaleChange = () => {};
 
   function close(completed) {
     if (completed) markSeen(key);
     highlighted?.classList.remove('tour-highlight');
     box.remove();
     document.removeEventListener('keydown', onKeydown);
+    stopLocaleChange();
   }
 
   function onKeydown(e) {
@@ -65,24 +68,28 @@ export function startTour(key, steps) {
     box.innerHTML = '';
     const h = document.createElement('strong');
     h.id = titleId;
-    h.textContent = step.title;
+    h.textContent = t(step.titleKey);
     const p = document.createElement('p');
-    p.textContent = step.text;
+    p.textContent = t(step.textKey);
     const row = document.createElement('div');
     row.className = 'tour-actions';
     const skip = document.createElement('button');
     skip.type = 'button';
     skip.className = 'secondary';
-    skip.textContent = 'Skip tour';
+    skip.textContent = t('tour.skip');
     skip.onclick = () => close(true);
     const next = document.createElement('button');
     next.type = 'button';
-    next.textContent = i === steps.length - 1 ? 'Got it' : `Next (${i + 1}/${steps.length})`;
+    next.textContent =
+      i === steps.length - 1
+        ? t('tour.gotIt')
+        : t('tour.next', { current: formatNumber(i + 1), total: formatNumber(steps.length) });
     next.onclick = () => (++i < steps.length ? render() : close(true));
     row.append(skip, next);
     box.append(h, p, row);
     next.focus({ preventScroll: true });
   }
 
+  stopLocaleChange = onLocaleChange(render);
   render();
 }

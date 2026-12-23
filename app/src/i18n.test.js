@@ -7,6 +7,7 @@ import {
   setLocale,
   getLocale,
   formatSeconds,
+  formatUsdc,
 } from './i18n.js';
 
 // Regression for issue #288: i18n.js's RTL set (ar, he, fa, ur) is
@@ -103,5 +104,27 @@ test('formatSeconds() under Arabic returns a localized string with Arabic-Indic 
     );
   } finally {
     setLocale(previous);
+  }
+});
+
+test('formatUsdc() follows the active locale and saved display precision', () => {
+  const previous = getLocale();
+  const storage = new Map();
+  vi.stubGlobal('localStorage', {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, String(value)),
+  });
+  try {
+    setLocale('en');
+    assert.equal(formatUsdc(1.5), '1.50 USDC');
+
+    storage.set('arbiter:usdc-display-precision', '7');
+    assert.equal(formatUsdc(1.5), '1.5000000 USDC');
+
+    setLocale('ar');
+    assert.equal(formatUsdc(1.5), '١٫٥٠٠٠٠٠٠ USDC');
+  } finally {
+    setLocale(previous);
+    vi.unstubAllGlobals();
   }
 });
