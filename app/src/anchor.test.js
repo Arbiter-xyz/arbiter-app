@@ -42,4 +42,13 @@ describe('pollTransaction', () => {
     await expect(pollTransaction(config, jwt, id, vi.fn())).rejects.toThrow(/401/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('stops polling early when the popup window is closed', async () => {
+    const fetchMock = stubStatus('pending_user_transfer_start');
+    const popup = { closed: false };
+    const promise = pollTransaction(config, jwt, id, vi.fn(), popup);
+    popup.closed = true;
+    await expect(promise).rejects.toThrow(/closed/i);
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(1);
+  });
 });

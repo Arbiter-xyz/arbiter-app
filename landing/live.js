@@ -120,6 +120,64 @@
     loadTiers();
   }
 
+  /* ---------------- hero "Try it" sandbox ask (#603) ------------------ */
+  // Same contract as widget.js and demo-agent/sandbox-demo.js: POST
+  // /oracle/sandbox, then GET /oracle/:jobId (30 × 300ms) until settled.
+  // Backend text is rendered via textContent only.
+  const tryResult = document.getElementById("try-it-result");
+  const trySubmit = document.getElementById("try-it-submit");
+  const SANDBOX_POLL_ATTEMPTS = 30;
+  const SANDBOX_POLL_MS = 300;
+
+  function setTryResult(state, status, answer) {
+    tryResult.className = `try-it-result is-${state}`;
+    const label = document.createElement("span");
+    label.className = "try-it-status";
+    label.textContent = status;
+    tryResult.replaceChildren(label);
+    if (answer) {
+      const p = document.createElement("p");
+      p.className = "try-it-answer";
+      p.textContent = answer;
+      tryResult.appendChild(p);
+    }
+  }
+
+  if (form && input && tierHidden && tryResult && trySubmit) {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const question = input.value.trim();
+      if (!question) return;
+      trySubmit.disabled = true;
+      setTryResult("loading", "Asking…");
+      try {
+        const res = await fetch(`${API_BASE}/oracle/sandbox`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question, tier: tierHidden.value }),
+        });
+        if (!res.ok) throw new Error(`backend returned ${res.status}`);
+        const { jobId } = await res.json();
+
+        for (let i = 0; i < SANDBOX_POLL_ATTEMPTS; i += 1) {
+          await new Promise((r) => setTimeout(r, SANDBOX_POLL_MS));
+          const pollRes = await fetch(`${API_BASE}/oracle/${encodeURIComponent(jobId)}`);
+          if (!pollRes.ok) throw new Error(`backend returned ${pollRes.status}`);
+          const job = await pollRes.json();
+          if (job.status !== "settled") continue;
+          if (job.outcome === "resolved") setTryResult("resolved", "Resolved", String(job.answer));
+          else setTryResult("refunded", "Refunded", job.reason ? String(job.reason) : "No consensus reached.");
+          return;
+        }
+        setTryResult("error", "Still working", "No answer yet — try again in a moment.");
+      } catch (err) {
+        setTryResult("error", "Couldn't reach Arbiter", err.message);
+      } finally {
+        trySubmit.disabled = false;
+      }
+    });
+  }
+
   /* ---------------- #9 live surge-pricing chart ---------------------- */
   const surgeWrap = document.getElementById("surge-live");
   const canvas = document.getElementById("surge-canvas");
@@ -133,6 +191,8 @@
   let clockOffset = 0; // serverTime - clientTime, from each event
   let es = null;
   let retryMs = 1000;
+  const MAX_SURGE_RETRIES = 5;
+  let surgeFailures = 0;
 
   function nowServer() {
     return Date.now() + clockOffset;
@@ -213,6 +273,7 @@
     es = new EventSource(`${API_BASE}/pricing/surge/stream`);
     es.addEventListener("open", () => {
       retryMs = 1000;
+      surgeFailures = 0;
       surgeStatus.textContent = "Live";
     });
     es.addEventListener("message", (evt) => {
@@ -223,9 +284,16 @@
       }
     });
     es.addEventListener("error", () => {
+      es.close();
+      surgeFailures += 1;
+      // Stop after a few failed attempts so a missing or down endpoint does
+      // not turn into an endless reconnect loop. The chart stays hidden.
+      if (surgeFailures > MAX_SURGE_RETRIES) {
+        surgeStatus.textContent = "Unavailable";
+        return;
+      }
       markGap();
       surgeStatus.textContent = "Reconnecting…";
-      es.close();
       setTimeout(connect, retryMs);
       retryMs = Math.min(retryMs * 2, 30000);
       draw();

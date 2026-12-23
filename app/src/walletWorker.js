@@ -38,7 +38,9 @@
  * than silently downgrading to an exportable key.
  */
 import { Keypair, StrKey, TransactionBuilder } from '@stellar/stellar-sdk';
+import { assertTxMatchesPurpose } from './txPurpose.js';
 
+const CONTRACT_ID = import.meta.env.VITE_ORACLE_CONTRACT_ID || '';
 const DB = 'arbiter-wallet';
 const STORE = 'keys';
 const PKCS8_ED25519_PREFIX = Uint8Array.from([
@@ -135,8 +137,11 @@ async function lock() {
   return { state: rec.state };
 }
 
-async function sign({ xdr, networkPassphrase }) {
+async function sign({ xdr, networkPassphrase, purpose }) {
   const tx = TransactionBuilder.fromXDR(xdr, networkPassphrase);
+  // Issue #601: the XDR comes from the backend, so refuse anything whose
+  // operations don't match what this caller says the transaction is for.
+  assertTxMatchesPurpose(tx, { purpose, address: rec.address, contractId: CONTRACT_ID });
   if (rec.state === 'locked') {
     const sig = new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, rec.signKey, tx.hash()));
     tx.addSignature(rec.address, btoa(String.fromCharCode(...sig)));

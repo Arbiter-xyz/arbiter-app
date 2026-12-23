@@ -9,7 +9,10 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "storybook": "storybook dev -p 6006",
+    "build-storybook": "storybook build --quiet -o storybook-static",
     "check": "node --check src/main.js",
+    "check:dom-refs": "node scripts/check-dom-refs.mjs",
     "test": "vitest run",
     "lint": "eslint .",
     "e2e": "playwright test",
@@ -17,7 +20,8 @@
     "e2e:onboarding": "playwright test e2e/onboarding.spec.js",
     "e2e:report": "playwright show-report",
     "visual": "playwright test -c playwright.visual.config.js",
-    "visual:update": "playwright test -c playwright.visual.config.js --update-snapshots"
+    "visual:update": "playwright test -c playwright.visual.config.js --update-snapshots",
+    "a11y": "node scripts/a11y-check.mjs"
   },
   "dependencies": {
     "@creit.tech/stellar-wallets-kit": "^2.7.1",

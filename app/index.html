@@ -9,6 +9,7 @@
     <meta name="theme-color" content="#5b4cf0" />
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <script src="/theme-init.js"></script>
     <link rel="stylesheet" href="/src/style.css" />
     <script type="module" src="/src/theme.js"></script>
   </head>
@@ -39,6 +40,7 @@
           <select id="account-select" aria-label="Active wallet"></select>
           <button id="btn-add-wallet" class="secondary small" type="button">+ Add wallet</button>
         </div>
+        <button id="btn-disconnect" class="secondary small hidden" type="button" data-i18n="session.disconnect">Disconnect</button>
       </header>
 
       <p id="offline-banner" class="panel warning small hidden" role="status" data-i18n="pwa.offline"></p>
@@ -54,47 +56,47 @@
       </section>
 
       <section id="panel-apikey" class="panel">
-        <h2>Get an API key — no wallet needed</h2>
-        <p class="muted small">
+        <h2 data-i18n="apikey.heading">Get an API key — no wallet needed</h2>
+        <p class="muted small" data-i18n="apikey.intro">
           Pay with a card, get an API key, and call the oracle over HTTP. No wallet, no gas, no
           testnet faucet — this is the wallet-free onramp.
         </p>
 
         <form id="apikey-checkout-form" class="inline-form">
-          <label for="apikey-email" class="sr-only">Email</label>
+          <label for="apikey-email" class="sr-only" data-i18n="apikey.email">Email</label>
           <input id="apikey-email" type="email" placeholder="you@example.com" autocomplete="email" required />
-          <label for="apikey-amount" class="sr-only">Top-up amount (USDC)</label>
-          <input id="apikey-amount" type="number" min="1" step="1" placeholder="Top-up (USDC)" required />
-          <button id="btn-apikey-checkout" type="submit">Continue to checkout</button>
+          <label for="apikey-amount" class="sr-only" data-i18n="apikey.amount">Top-up amount (USDC)</label>
+          <input id="apikey-amount" type="number" min="1" step="1" placeholder="Top-up (USDC)" data-i18n-attr="placeholder:apikey.amountPlaceholder" required />
+          <button id="btn-apikey-checkout" type="submit" data-i18n="apikey.checkout">Continue to checkout</button>
         </form>
-        <p class="muted small" id="apikey-checkout-status"></p>
+        <p class="muted small" id="apikey-checkout-status" role="status"></p>
 
         <div id="apikey-reveal" class="hidden warning">
-          <h3>⚠ Your API key — shown once</h3>
-          <p>
+          <h3 data-i18n="apikey.revealHeading">⚠ Your API key — shown once</h3>
+          <p data-i18n-html="apikey.revealBody">
             This is the only time this key will ever be shown. Copy it somewhere safe now.
             <strong>If you navigate away, this UI cannot recover it</strong> — there is no
             "show key again" and no key reset in this version.
           </p>
           <div class="row">
-            <input id="apikey-reveal-input" type="text" readonly value="" aria-label="API key" />
-            <button id="btn-copy-apikey" class="secondary" type="button">Copy</button>
+            <input id="apikey-reveal-input" type="text" readonly value="" aria-label="API key" data-i18n-attr="aria-label:apikey.keyLabel" />
+            <button id="btn-copy-apikey" class="secondary" type="button" data-i18n="apikey.copy">Copy</button>
           </div>
-          <p class="muted small" id="apikey-copy-status"></p>
+          <p class="muted small" id="apikey-copy-status" role="status"></p>
         </div>
 
         <div id="apikey-account" class="hidden">
-          <h3>Account</h3>
+          <h3 data-i18n="apikey.account">Account</h3>
           <div class="row">
             <div>
-              <div class="muted small">Credit balance</div>
+              <div class="muted small" data-i18n="apikey.balance">Credit balance</div>
               <strong id="apikey-balance">—</strong>
             </div>
             <!-- #459: top-ups need the API key as a Bearer token, which the
                  account page sends; this panel has no authenticated session. -->
-            <a id="link-apikey-topup" class="button secondary" href="/customer.html">Top up on your account page</a>
+            <a id="link-apikey-topup" class="button secondary" href="/customer.html" data-i18n="apikey.topup">Top up on your account page</a>
           </div>
-          <p class="muted small" id="apikey-account-status"></p>
+          <p class="muted small" id="apikey-account-status" role="status"></p>
         </div>
       </section>
 
@@ -116,7 +118,16 @@
           <button id="btn-copy-secret" type="button" data-i18n="backup.copy">Copy</button>
           <button id="btn-reveal-secret" class="secondary" type="button" aria-controls="backup-secret" data-i18n="backup.reveal">Reveal</button>
           <button id="btn-copy-secret" type="button" data-i18n="backup.copy">Copy</button>
-          <button id="btn-backup-done" class="secondary" type="button" data-i18n="backup.done">I've saved it — lock export</button>
+          <!-- #683: disabled until the secret has been revealed or copied; opens a confirm step. -->
+          <button id="btn-backup-lock" class="secondary" type="button" disabled aria-describedby="backup-lock-hint" data-i18n="backup.done">I've saved it — lock export</button>
+        </div>
+        <p class="muted small" id="backup-lock-hint" data-i18n="backup.lockHint">Reveal or copy your key first.</p>
+        <div id="backup-lock-confirm" class="hidden" role="alertdialog" aria-labelledby="backup-lock-confirm-text">
+          <p id="backup-lock-confirm-text"><strong data-i18n="backup.confirmText">After this, the key can never be shown again. Have you stored it somewhere safe?</strong></p>
+          <div class="row">
+            <button id="btn-backup-lock-cancel" type="button" data-i18n="backup.confirmCancel">Cancel</button>
+            <button id="btn-backup-done" class="secondary" type="button" data-i18n="backup.confirmLock">Yes, lock export</button>
+          </div>
         </div>
         <p class="muted small" id="backup-copy-status" role="status" aria-live="polite"></p>
       </section>
@@ -178,27 +189,27 @@
         <div id="category-demand" class="category-demand" aria-live="polite" aria-labelledby="demand-heading">
           <div class="muted small" id="demand-heading" data-i18n="demand.title">Live demand — categories short on workers right now</div>
           <ul id="category-demand-list" class="category-demand-list"></ul>
-          <p id="category-demand-status" class="muted small"></p>
+          <p id="category-demand-status" class="muted small" role="status"></p>
         </div>
 
         <fieldset id="alert-prefs" class="alert-prefs">
-          <legend>New-question alerts (off by default, saved in this browser)</legend>
-          <label>Sound
+          <legend data-i18n="alerts.legend">New-question alerts (off by default, saved in this browser)</legend>
+          <label><span data-i18n="alerts.sound">Sound</span>
             <select id="alert-sound">
-              <option value="off">Off</option>
-              <option value="beep">Beep</option>
-              <option value="chime">Chime</option>
+              <option value="off" data-i18n="alerts.off">Off</option>
+              <option value="beep" data-i18n="alerts.beep">Beep</option>
+              <option value="chime" data-i18n="alerts.chime">Chime</option>
             </select>
           </label>
-          <label>Volume <input id="alert-volume" type="range" min="0" max="1" step="0.1" value="0.5" /></label>
-          <label>Vibration
+          <label><span data-i18n="alerts.volume">Volume</span> <input id="alert-volume" type="range" min="0" max="1" step="0.1" value="0.5" /></label>
+          <label><span data-i18n="alerts.vibration">Vibration</span>
             <select id="alert-vibrate">
-              <option value="off">Off</option>
-              <option value="short">Short</option>
-              <option value="long">Long</option>
+              <option value="off" data-i18n="alerts.off">Off</option>
+              <option value="short" data-i18n="alerts.short">Short</option>
+              <option value="long" data-i18n="alerts.long">Long</option>
             </select>
           </label>
-          <button id="btn-alert-test" class="secondary" type="button">Test</button>
+          <button id="btn-alert-test" class="secondary" type="button" data-i18n="alerts.test">Test</button>
         </fieldset>
 
         <div class="push-row">
@@ -213,13 +224,13 @@
         <p class="muted small" data-i18n="push.note">
         <div class="push-row">
           <div>
-            <div class="muted small">Notification digest <strong>(coming soon)</strong></div>
-            <p id="digest-status" class="muted small">Not active yet — needs backend digest support. Your choice is not saved.</p>
+            <div class="muted small" data-i18n-html="digest.label">Notification digest <strong>(coming soon)</strong></div>
+            <p id="digest-status" class="muted small" data-i18n="digest.status">Not active yet — needs backend digest support. Your choice is not saved.</p>
           </div>
-          <select id="digest-select" aria-label="Notification digest frequency">
-            <option value="instant">Instant</option>
-            <option value="daily">Daily</option>
-            <option value="weekly">Weekly</option>
+          <select id="digest-select" aria-label="Notification digest frequency" data-i18n-attr="aria-label:digest.select">
+            <option value="instant" data-i18n="digest.instant">Instant</option>
+            <option value="daily" data-i18n="digest.daily">Daily</option>
+            <option value="weekly" data-i18n="digest.weekly">Weekly</option>
           </select>
         </div>
         <p class="muted small">
@@ -228,12 +239,12 @@
         </p>
 
         <fieldset id="dnd-prefs" class="alert-prefs">
-          <legend>Do not disturb (your local time — no push or in-tab alerts in this window)</legend>
-          <label><input id="dnd-enabled" type="checkbox" /> Enabled</label>
-          <label>From <input id="dnd-start" type="time" value="00:00" /></label>
-          <label>To <input id="dnd-end" type="time" value="07:00" /></label>
+          <legend data-i18n="dnd.legend">Do not disturb (your local time — no push or in-tab alerts in this window)</legend>
+          <label><input id="dnd-enabled" type="checkbox" /> <span data-i18n="dnd.enabled">Enabled</span></label>
+          <label><span data-i18n="dnd.from">From</span> <input id="dnd-start" type="time" value="00:00" /></label>
+          <label><span data-i18n="dnd.to">To</span> <input id="dnd-end" type="time" value="07:00" /></label>
           <button id="btn-dnd-save" class="secondary" type="button">Save</button>
-          <p id="dnd-status" class="muted small"></p>
+          <p id="dnd-status" class="muted small" role="status"></p>
         </fieldset>
       </section>
 
@@ -263,6 +274,14 @@
           <input id="withdraw-memo-input" type="text" placeholder="Memo (optional — required by some exchanges)" aria-label="Withdraw memo (optional)" data-i18n-attr="placeholder:earnings.memo,aria-label:earnings.memo" />
         </div>
         <p class="muted small" id="withdraw-memo-hint" data-i18n="earnings.memoHint">If your exchange requires a memo, enter it, or funds may be lost.</p>
+        <!-- #682: shown before signing a withdraw to another address. -->
+        <div id="withdraw-confirm" class="hidden" role="alertdialog" aria-labelledby="withdraw-confirm-text">
+          <p id="withdraw-confirm-text"></p>
+          <div class="row">
+            <button id="btn-withdraw-cancel" type="button">Cancel</button>
+            <button id="btn-withdraw-confirm" class="secondary" type="button">Confirm and sign</button>
+          </div>
+        </div>
         <p class="muted small" id="bank-withdraw-status" role="status" aria-live="polite"></p>
 
         <div class="row" style="margin-top: 0.75rem">
@@ -288,13 +307,13 @@
         </div>
 
         <div class="activity-heatmap" id="activity-heatmap">
-          <div class="muted small">Answer activity (last 26 weeks)</div>
-          <div id="activity-grid" class="activity-grid" role="img" aria-label="Daily answer activity"></div>
+          <div class="muted small" data-i18n="heatmap.title">Answer activity (last 26 weeks)</div>
+          <div id="activity-grid" class="activity-grid" role="img" aria-label="Daily answer activity" data-i18n-attr="aria-label:heatmap.gridLabel"></div>
           <p id="activity-status" class="muted small"></p>
         <div class="referral" id="referral">
-          <div class="muted small">Invite other workers</div>
-          <button id="btn-referral" class="secondary" type="button" disabled>Get referral link</button>
-          <input id="referral-link" class="hidden" type="text" readonly aria-label="Referral link" />
+          <div class="muted small" data-i18n="referral.title">Invite other workers</div>
+          <button id="btn-referral" class="secondary" type="button" disabled data-i18n="referral.button">Get referral link</button>
+          <input id="referral-link" class="hidden" type="text" readonly aria-label="Referral link" data-i18n-attr="aria-label:referral.linkLabel" />
           <p class="muted small" id="referral-stats"></p>
         </div>
       </section>

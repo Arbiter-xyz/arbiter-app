@@ -1,5 +1,5 @@
 # arbiter-app
-
+....................................
 Everything client-facing for **Arbiter**, a pay-per-question
 human-intelligence oracle settled on Stellar/Soroban: the worker console,
 the buyer dashboard, the marketing/landing page, and the headless demo
@@ -84,6 +84,13 @@ own wallet connection with no shared session between them:
 - `app/leaderboard.html` — leaderboard
 - `app/admin.html` — bearer-token-gated read-only ops console
 
+The `app/` folder has nine HTML entry points in total. For which page loads
+which module, its auth model, whether it ships, and how to add a page, see
+[`docs/architecture/pages.md`](docs/architecture/pages.md).
+
+For translations (which catalog to edit, `data-i18n` attributes, plurals,
+RTL, adding a locale), see [`docs/i18n.md`](docs/i18n.md).
+
 A wallet holder who both asks and answers questions reconnects twice, in
 two different tabs, because nothing carries that connection across pages. The session-proving
 logic is shared in `app/src/session.js` (`ensureSession()`), which the worker
@@ -106,7 +113,7 @@ into dependency-ordered work:
 app/          # Vite worker console (index.html) + buyer dashboard (dashboard.html)
 landing/      # static marketing site + live "try it now" sandbox widget
 demo-agent/   # headless buyer/worker/proof scripts (ask.js, worker-sim.js, sponsored-demo.js)
-e2e/          # browser click-through harness
+e2e/          # e2e docs (Playwright specs live in app/e2e/)
 ```
 
 ## Notable pieces
@@ -144,6 +151,9 @@ none of which exists today:
 
 ## Running it
 
+New to the repo? [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, env vars,
+the checks CI runs, and how to open a PR.
+
 ### One command (Docker Compose, sandbox flow)
 
 ```sh
@@ -154,14 +164,11 @@ docker compose run --rm ask "What is the capital of France?" # sandbox question 
 Testnet secrets (optional) go in a root `.env`; they are never baked into `docker-compose.yml`.
 Watch activity live at `app/demo.html` (`npm run dev` in `app/`, uses the admin token).
 
-### Embeddable widget
+### Embeddable widgets
 
-```html
-<div data-arbiter-widget></div>
-<script src="https://<host>/widget.js" data-api-base="https://your-backend"></script>
-```
-
-Sandbox-only (`/oracle/sandbox` + poll `/oracle/:jobId`) — no payment, no chain, no signup.
+`landing/` ships two embeddable scripts: the sandbox "Ask Arbiter" box (`widget.js`)
+and a status badge (`status-widget.js`). Snippets, attributes, CSP needs and failure
+behaviour are in [docs/embedding-widgets.md](docs/embedding-widgets.md).
 
 ```sh
 cd app && npm install && npm run dev      # or: npm run build
