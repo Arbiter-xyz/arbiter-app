@@ -16,6 +16,8 @@
 // Auth: `Authorization: Bearer ak_live_…` (the API key itself), same scheme
 // as the admin console's bearer token.
 
+import { formatUsdc } from './format.js';
+import { RequestTimeoutError } from './fetchTimeout.js';
 import { safeGet, safeSet, safeRemove } from './storage.js';
 import { fetchWithTimeout } from './fetchTimeout.js';
 
@@ -92,12 +94,26 @@ async function loadAccount() {
   try {
     const account = await fetchCustomer('/billing/account');
     el.accountId.textContent = account.accountId;
-    el.creditBalance.textContent = `${account.creditBalance} USDC`;
-    el.creditBalanceStroops.textContent = `${account.creditBalanceStroops} stroops`;
+    // #677: formatted, and — rather than "undefined USDC" when absent.
+    const balance = formatUsdc(account.creditBalance);
+    el.creditBalance.textContent = balance === '—' ? '—' : `${balance} USDC`;
+    el.creditBalanceStroops.textContent =
+      account.creditBalanceStroops === undefined || account.creditBalanceStroops === null
+        ? '—'
+        : `${account.creditBalanceStroops} stroops`;
     showAccount();
     await loadWebhook();
   } catch (err) {
-    if (err.message !== 'unauthorized') log(`Could not load account: ${err.message}`);
+    if (err.message === 'unauthorized') return; // fetchCustomer already showed the login message
+    log(`Could not load account: ${err.message}`);
+    // #677: a failed sign-in must be visible where the user is looking.
+    if (el.account.classList.contains('hidden')) {
+      showLogin(
+        err instanceof RequestTimeoutError || err.name === 'RequestTimeoutError'
+          ? "Couldn't reach Arbiter — try again."
+          : `Couldn't sign in: ${err.message}`,
+      );
+    }
   }
 }
 
