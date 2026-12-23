@@ -287,9 +287,10 @@
             <strong id="stake-amount">0.00 USDC</strong>
           </div>
           <form id="stake-form" class="inline-form">
+            <label for="stake-input" class="sr-only" data-i18n="earnings.amount">Stake amount in USDC</label>
             <input id="stake-input" type="number" min="0.01" step="0.01" data-i18n-placeholder="earnings.amount" placeholder="Amount" />
             <button id="btn-stake" type="submit" data-i18n="earnings.stake">Stake</button>
-            <input id="stake-input" type="number" min="0.01" step="0.0000001" placeholder="Amount" />
+            <input id="stake-input" type="number" min="0.01" step="0.0000001" placeholder="Amount" aria-label="Stake amount in USDC" data-i18n-attr="aria-label:earnings.amount" />
             <button id="btn-stake" type="submit">Stake</button>
           </form>
         </div>
