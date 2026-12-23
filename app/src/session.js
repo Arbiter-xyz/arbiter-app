@@ -42,6 +42,7 @@ export async function ensureSession({
   const { signedTxXdr } = await activeWallet.signTransaction(xdr, {
     address,
     networkPassphrase: Networks.TESTNET,
+    purpose: 'session',
   });
   // #680: don't post an envelope signed by another account or for another network.
   assertSignedBy(signedTxXdr, address, Networks.TESTNET);

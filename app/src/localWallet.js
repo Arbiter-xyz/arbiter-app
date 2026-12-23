@@ -509,7 +509,7 @@ export async function openSecureLocalWallet() {
       return { address: info.address };
     },
     async signTransaction(xdr, opts = {}) {
-      return rpc('sign', { xdr, networkPassphrase: opts.networkPassphrase });
+      return rpc('sign', { xdr, networkPassphrase: opts.networkPassphrase, purpose: opts.purpose });
     },
     /** Raw secret for the one-time backup; null once export is locked. */
     exportSecret: () => rpc('exportSecret'),

@@ -562,6 +562,7 @@ el.btnOnboard.addEventListener('click', async () => {
     const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
       address: state.address,
       networkPassphrase: Networks.TESTNET,
+      purpose: 'onboard',
     });
 
     log('Submitting sponsored onboarding transaction…');
@@ -600,7 +601,55 @@ el.btnToggle.addEventListener('click', async () => {
   }
 });
 
-const ensureSession = createWorkerSession(state, log);
+/** Proves control of this address once (a single signTransaction prompt,
+ * same primitive already used for onboarding/staking — never signMessage,
+ * whose conventions vary across wallets), then reuses the resulting bearer
+ * session for both the SSE connection and every answer submission until it
+ * expires. This exists because the backend now REQUIRES it for any
+ * real-address workerId — see workerAuth.js. */
+async function ensureSession() {
+  if (state.sessionToken && Date.now() < state.sessionExpiresAt - 60_000) {
+    window.dispatchEvent(
+      new CustomEvent('arbiter:session', { detail: { address: state.address, token: state.sessionToken } }),
+    );
+    return state.sessionToken;
+  }
+
+  log('Proving control of your address (one signature)…');
+  const challengeRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session/challenge`, { method: 'POST' });
+  if (!challengeRes.ok) throw new Error((await challengeRes.json()).error || 'failed to get session challenge');
+  const { xdr } = await challengeRes.json();
+
+  const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
+    address: state.address,
+    networkPassphrase: Networks.TESTNET,
+    purpose: 'session',
+  });
+
+  const sessionRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ signedXdr: signedTxXdr }),
+  });
+  if (!sessionRes.ok) throw new Error((await sessionRes.json()).error || 'failed to establish session');
+  const { token, expiresAt } = await sessionRes.json();
+  state.sessionToken = token;
+  state.sessionExpiresAt = expiresAt;
+  window.dispatchEvent(new CustomEvent('arbiter:session', { detail: { address: state.address, token } }));
+  log('Session established — you can answer questions as yourself, and only yourself.');
+  return token;
+  return ensureSharedSession({
+    address: state.address,
+    activeWallet: state.activeWallet,
+    sessionToken: state.sessionToken,
+    sessionExpiresAt: state.sessionExpiresAt,
+    onSession: ({ token, expiresAt }) => {
+      state.sessionToken = token;
+      state.sessionExpiresAt = expiresAt;
+    },
+    log,
+  });
+}
 
 async function goOnline() {
   const token = await ensureSession();
@@ -920,6 +969,7 @@ el.btnWithdraw.addEventListener('click', async () => {
     const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
       address: state.address,
       networkPassphrase: Networks.TESTNET,
+      purpose: 'withdraw',
     });
     assertSignedBy(signedTxXdr, state.address, Networks.TESTNET); // #680
     const res = await fetch(`${BACKEND_URL}/sponsor/withdraw`, {
@@ -956,6 +1006,7 @@ async function autoRelayWithdrawal({ amount, beneficiary, memo }) {
   const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
     address: state.address,
     networkPassphrase: Networks.TESTNET,
+    purpose: 'withdraw',
   });
   const token = await ensureSession();
   const res = await fetch(`${BACKEND_URL}/sponsor/withdraw`, {
@@ -994,6 +1045,7 @@ el.stakeForm.addEventListener('submit', async (evt) => {
     const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
       address: state.address,
       networkPassphrase: Networks.TESTNET,
+      purpose: 'stake',
     });
     assertSignedBy(signedTxXdr, state.address, Networks.TESTNET); // #680
     const res = await fetch(`${BACKEND_URL}/sponsor/stake`, {
