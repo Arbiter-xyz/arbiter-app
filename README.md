@@ -84,6 +84,13 @@ own wallet connection with no shared session between them:
 - `app/leaderboard.html` — leaderboard
 - `app/admin.html` — bearer-token-gated read-only ops console
 
+The `app/` folder has nine HTML entry points in total. For which page loads
+which module, its auth model, whether it ships, and how to add a page, see
+[`docs/architecture/pages.md`](docs/architecture/pages.md).
+
+For translations (which catalog to edit, `data-i18n` attributes, plurals,
+RTL, adding a locale), see [`docs/i18n.md`](docs/i18n.md).
+
 A wallet holder who both asks and answers questions reconnects twice, in
 two different tabs, because nothing carries that connection across pages
 (`ensureSession()` is duplicated near-identically in `app/src/main.js`
