@@ -676,8 +676,8 @@ async function goOnline() {
   es.addEventListener('connected', () => {
     clearDispatchGrace();
     state.online = true;
-    el.workerStatus.textContent = categories.length ? `online — ${categories.join(', ')}` : 'online — all topics';
-    el.btnToggle.textContent = 'Go offline';
+    el.workerStatus.textContent = categories.length ? t('online.statusCategories', { categories: categories.join(', ') }) : t('online.statusAll');
+    el.btnToggle.textContent = t('online.goOffline');
     log(`Connected to dispatch channel${categories.length ? ` for [${categories.join(', ')}]` : ''}`);
   });
 
@@ -725,8 +725,8 @@ function goOffline() {
     state.eventSource = null;
   }
   state.online = false;
-  el.workerStatus.textContent = 'offline';
-  el.btnToggle.textContent = 'Go online';
+  el.workerStatus.textContent = t('online.offline');
+  el.btnToggle.textContent = t('online.go');
   el.question.classList.add('hidden');
   stopCountdown();
   log('Disconnected from dispatch channel');
@@ -762,7 +762,7 @@ function startCountdown(totalMs) {
     const secs = Math.ceil((totalMs - elapsed) / 1000);
     if (el.timerAnnounce && secs !== lastAnnounced && secs >= 0 && (secs % 10 === 0 || secs <= 5)) {
       lastAnnounced = secs;
-      el.timerAnnounce.textContent = secs > 0 ? `${secs} seconds remaining` : 'Time is up';
+      el.timerAnnounce.textContent = secs > 0 ? t('timer.remaining', { seconds: formatSeconds(secs) }) : t('timer.timeUp');
     }
     if (remaining <= 0) {
       stopCountdown();
@@ -1302,19 +1302,20 @@ el.btnDndSave.addEventListener('click', async () => {
 const ACTIVITY_WEEKS = 26;
 
 function isoDate(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  // Match the backend's UTC day buckets (dayKey uses toISOString) (#592).
+  return d.toISOString().slice(0, 10);
 }
 
 function renderActivityHeatmap(days) {
   const byDate = new Map(days.map((d) => [d.date, d]));
   const max = Math.max(1, ...days.map((d) => d.answers || 0));
   const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - start.getDay() - (ACTIVITY_WEEKS - 1) * 7); // align to a Sunday
+  start.setUTCHours(0, 0, 0, 0);
+  start.setUTCDate(start.getUTCDate() - start.getUTCDay() - (ACTIVITY_WEEKS - 1) * 7); // align to a Sunday (UTC)
 
   const cells = [];
-  const today = new Date();
-  for (const d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) {
+  const todayKey = isoDate(new Date());
+  for (const d = new Date(start); isoDate(d) <= todayKey; d.setUTCDate(d.getUTCDate() + 1)) {
     const key = isoDate(d);
     const entry = byDate.get(key);
     const answers = entry ? entry.answers || 0 : 0;
@@ -1340,7 +1341,7 @@ onLocaleChange(translateDndSave);
 
 async function refreshActivityHeatmap() {
   try {
-    const res = await fetch(`${BACKEND_URL}/workers/${state.address}/analytics?days=${ACTIVITY_WEEKS * 7}`);
+    const res = await fetch(`${BACKEND_URL}/workers/${state.address}/analytics?days=${ACTIVITY_WEEKS * 7 + 6}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const { daily } = await res.json();
     const days = Array.isArray(daily)
