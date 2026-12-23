@@ -632,13 +632,41 @@ async function selectView(name, moveFocus = false) {
 
   if (!loaded.has(name)) {
     loaded.add(name);
+    clearViewLoadError(name);
     try {
       await VIEWS[name]?.();
     } catch (err) {
-      if (err.message !== 'unauthorized') console.error(`failed to load ${name}:`, err);
       loaded.delete(name);
+      if (err.message === 'unauthorized') return;
+      console.error(`failed to load ${name}:`, err);
+      showViewLoadError(name);
     }
   }
+}
+
+// Without this, a failed fetch leaves the view's "Loading…" placeholder up
+// forever with nothing but a console line. The retry button re-runs the load
+// (the view is no longer in `loaded`, so it refetches).
+function clearViewLoadError(name) {
+  document.querySelector(`#view-${name} .view-load-error`)?.remove();
+}
+
+function showViewLoadError(name) {
+  const section = document.getElementById(`view-${name}`);
+  if (!section) return;
+  clearViewLoadError(name);
+  const p = document.createElement('p');
+  p.className = 'view-load-error muted small';
+  p.setAttribute('role', 'alert');
+  p.append("Couldn't load this view. ");
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.textContent = 'Retry';
+  retry.addEventListener('click', () => selectView(name));
+  p.append(retry);
+  const heading = section.querySelector('h2');
+  if (heading) heading.after(p);
+  else section.prepend(p);
 }
 
 // Tab semantics (#54) with a roving tabindex (#55): Tab enters the tablist
