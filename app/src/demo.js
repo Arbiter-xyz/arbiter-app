@@ -5,6 +5,7 @@
 // events are only as fresh as POLL_MS and per-worker answers are inferred
 // from totalAnswers increments, not tied to a specific question.
 import { safeGet, safeSet, safeRemove } from './storage.js';
+import { fetchAllPages } from './adminPages.js';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
 const TOKEN_KEY = 'arbiter-admin-token';
@@ -78,9 +79,9 @@ function diffWorkers(workers) {
 async function poll() {
   const status = document.getElementById('demo-status');
   try {
-    const [{ transactions }, { workers }] = await Promise.all([
+    const [{ transactions }, { items: workers }] = await Promise.all([
       fetchAdmin('/admin/transactions?limit=100'),
-      fetchAdmin('/admin/workers'),
+      fetchAllPages(fetchAdmin, '/admin/workers', 'workers'), // #676
     ]);
     diffTransactions(transactions);
     diffWorkers(workers);
