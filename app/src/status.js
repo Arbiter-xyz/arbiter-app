@@ -1,4 +1,4 @@
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { BACKEND_URL } from './config.js';
 const POLL_MS = 30_000;
 const TIMEOUT_MS = 8_000;
 // A reachable backend that takes this long to answer is reported as
@@ -27,19 +27,6 @@ function renderStats(stats) {
   document.getElementById('stat-refunded').textContent = formatCount(stats.totalRefunded);
   document.getElementById('stat-workers').textContent = formatCount(stats.onlineWorkers);
   document.getElementById('status-stats').hidden = false;
-}
-
-// statusChannel.js falls back to a per-tab EventSource when navigator.locks
-// is unavailable, which means push updates can go stale across tabs. Surface
-// that mode so "shared push" and "per-tab" are visibly distinguishable.
-function renderChannelMode() {
-  const el = document.getElementById('status-channel');
-  if (!el) return;
-  const shared = typeof navigator !== 'undefined' && 'locks' in navigator;
-  el.textContent = shared
-    ? 'Live updates: shared across tabs.'
-    : 'Live updates: per-tab only (cross-tab updates may lag).';
-  el.dataset.mode = shared ? 'shared' : 'per-tab';
 }
 
 // State is derived only from this live check, the same honest way
@@ -94,7 +81,6 @@ function stopPolling() {
 }
 
 document.getElementById('btn-refresh').addEventListener('click', checkStatus);
-renderChannelMode();
 checkStatus();
 if (document.visibilityState === 'visible') {
   startPolling();

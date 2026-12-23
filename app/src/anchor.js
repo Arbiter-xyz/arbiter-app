@@ -77,11 +77,16 @@ const TERMINAL_STATUSES = new Set([
   'too_large',
 ]);
 
-export async function pollTransaction(anchorConfig, jwt, id, onUpdate) {
+export async function pollTransaction(anchorConfig, jwt, id, onUpdate, popup) {
   const deadline = Date.now() + POLL_TIMEOUT_MS;
   let lastStatus = null;
 
   while (Date.now() < deadline) {
+    // If the anchor's interactive popup was closed by the user (or a worker),
+    // stop polling instead of hammering the anchor until POLL_TIMEOUT_MS.
+    if (popup && popup.closed) {
+      return null;
+    }
     const url = new URL(`${anchorConfig.transferServer}/transaction`);
     url.searchParams.set('id', id);
     const res = await fetch(url, { headers: { Authorization: `Bearer ${jwt}` } });

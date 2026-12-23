@@ -1,5 +1,19 @@
 import { describe, it, expect } from 'vitest';
-import { formatStroopsUsdc, fraudCandidates } from './adminData.js';
+import { formatStroopsUsdc, formatTimestamp, fraudCandidates } from './adminData.js';
+
+describe('formatTimestamp (#576)', () => {
+  it('uses a dash for missing or invalid reporting times', () => {
+    for (const value of [undefined, null, '', '   ', 'not a date', NaN, false]) {
+      expect(formatTimestamp(value)).toBe('—');
+    }
+  });
+
+  it('preserves local formatting for ISO strings and the Unix epoch', () => {
+    for (const value of ['2026-01-02T03:04:05Z', 0]) {
+      expect(formatTimestamp(value)).toBe(new Date(value).toLocaleString());
+    }
+  });
+});
 
 describe('formatStroopsUsdc (#451)', () => {
   it('renders a single stroop exactly instead of rounding to 0.00', () => {

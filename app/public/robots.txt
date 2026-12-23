@@ -1,0 +1,6 @@
+User-agent: *
+Disallow: /admin.html
+Disallow: /customer.html
+Disallow: /demo.html
+Disallow: /dropzone-demo.html
+Disallow: /status.html
