@@ -152,6 +152,12 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
         working-directory: app
+      # Pre-flight: fail with an explicit "missing visual baseline: <path>"
+      # message when a spec's expected PNG isn't committed, instead of a bare
+      # toHaveScreenshot diff failure (issue #731).
+      - name: Check visual baselines are committed
+        run: npm run check:visual-baselines
+        working-directory: app
       # Fails on any unintended pixel diff against committed baselines.
       # See visual/README.md "Visual regression" for the approval workflow.
       - name: Run visual regression suite

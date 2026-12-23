@@ -6,7 +6,7 @@ import { initI18n, t, onLocaleChange } from './i18n.js';
 import { initA11y } from './a11y.js';
 import { StrKey } from '@stellar/stellar-sdk';
 import { buildStakeXdr, buildWithdrawXdr, buildWithdrawToXdr } from './contractCalls.js';
-import { stroopsFromUsdcInput } from './units.js';
+import { stroopsFromUsdcInput, boundAnchorWithdrawalAmount } from './units.js';
 import { validateWithdrawTarget } from './withdrawMemo.js';
 import { initBankWithdraw } from './anchor.js';
 import { dndPayload, inDndWindow } from './dnd.js';
@@ -949,6 +949,9 @@ el.btnWithdraw.addEventListener('click', async () => {
     if (!owedRes.ok) throw new Error(`could not look up accrued balance: ${owedRes.status}`);
     const { owedStroops } = await owedRes.json();
     if (BigInt(owedStroops) <= 0n) throw new Error('nothing accrued to withdraw yet');
+    // #734: remember what the worker approved so the bank auto-relay can
+    // bound the anchor's requested amount against it.
+    state.approvedWithdrawAmount = owedStroops;
 
     // #682: for a payout to another address, check it can receive USDC and
     // get an explicit confirmation before any signature prompt. Own-address
@@ -999,10 +1002,28 @@ el.btnWithdraw.addEventListener('click', async () => {
 // showing manual "send this yourself" instructions. anchor.js falls back to
 // the manual instructions if this throws or isn't confident it has what it
 // needs.
-async function autoRelayWithdrawal({ amount, beneficiary, memo }) {
-  const amountStroops = stroopsFromUsdcInput(String(amount));
+//
+// #734: the anchor's SEP-24 response is untrusted input. Before building or
+// signing anything we bound the anchor's requested amount against both the
+// amount the worker approved in the withdraw flow and the worker's current
+// on-chain owed balance. A mismatch throws (never signs) and anchor.js shows
+// the manual instructions with the refusal reason.
+async function autoRelayWithdrawal({ amount, beneficiary, memo, approvedAmount }) {
+  const anchorStroops = stroopsFromUsdcInput(String(amount));
+  const approvedStroops = stroopsFromUsdcInput(String(approvedAmount));
+  boundAnchorWithdrawalAmount(anchorStroops, approvedStroops);
+
+  const owedRes = await fetch(`${BACKEND_URL}/workers/${state.address}/owed`);
+  if (!owedRes.ok) throw new Error(`could not verify accrued balance before auto-relay (${owedRes.status})`);
+  const { owedStroops } = await owedRes.json();
+  if (anchorStroops > BigInt(owedStroops)) {
+    throw new Error(
+      `anchor requested ${amount} USDC, which exceeds your accrued balance of ${owedStroops} stroops — auto-relay refused`,
+    );
+  }
+
   log(`Building withdraw_to() transaction for ${amount} USDC to the anchor…`);
-  const xdr = await buildWithdrawToXdr(state.address, beneficiary, amountStroops, memo);
+  const xdr = await buildWithdrawToXdr(state.address, beneficiary, anchorStroops, memo);
   const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
     address: state.address,
     networkPassphrase: Networks.TESTNET,
@@ -1015,7 +1036,7 @@ async function autoRelayWithdrawal({ amount, beneficiary, memo }) {
     body: JSON.stringify({
       xdr: signedTxXdr,
       workerAddress: state.address,
-      amountStroops: amountStroops.toString(),
+      amountStroops: anchorStroops.toString(),
       beneficiaryAddress: beneficiary,
       token,
     }),
@@ -1033,6 +1054,9 @@ initBankWithdraw({
   networkPassphrase: Networks.TESTNET,
   assetCode: USDC_ASSET_CODE,
   autoRelayWithdrawal,
+  // #734: the amount the worker approved in the withdraw flow, so the relay
+  // can bound the anchor's requested amount against it.
+  getApprovedAmount: () => state.approvedWithdrawAmount,
 });
 
 el.stakeForm.addEventListener('submit', async (evt) => {

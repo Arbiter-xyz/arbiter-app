@@ -49,14 +49,16 @@ async function backendFetch(path, init = {}) {
 
 // Copies the referral link, falling back to a manual selection when the
 // Clipboard API is unavailable or rejects (e.g. insecure context, denied
-// permission). Exported so the failure path can be unit-tested directly.
-export async function copyReferralLink(input, stats) {
+// permission). Returns the status message so the caller can write it through
+// its own sequence-guarded setter (issue #736). Exported so the failure path
+// can be unit-tested directly.
+export async function copyReferralLink(input) {
   try {
     await navigator.clipboard.writeText(input.value);
-    stats.textContent = 'Link copied to clipboard.';
+    return 'Link copied to clipboard.';
   } catch {
     input.select();
-    stats.textContent = 'Copy failed — link selected, press Ctrl/Cmd+C to copy.';
+    return 'Copy failed — link selected, press Ctrl/Cmd+C to copy.';
   }
 }
 
@@ -112,7 +114,7 @@ export function initReferralPanel() {
       });
       input.value = referralLink(code);
       input.classList.remove('hidden');
-      await copyReferralLink(input, stats);
+      setStats(await copyReferralLink(input));
     } catch (err) {
       setStats(`Could not create referral link: ${err.message}`);
     } finally {
