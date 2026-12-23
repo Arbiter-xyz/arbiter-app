@@ -39,6 +39,7 @@
           <select id="account-select" aria-label="Active wallet"></select>
           <button id="btn-add-wallet" class="secondary small" type="button">+ Add wallet</button>
         </div>
+        <button id="btn-disconnect" class="secondary small hidden" type="button" data-i18n="session.disconnect">Disconnect</button>
       </header>
 
       <p id="offline-banner" class="panel warning small hidden" role="status" data-i18n="pwa.offline"></p>
@@ -116,7 +117,16 @@
           <button id="btn-copy-secret" type="button" data-i18n="backup.copy">Copy</button>
           <button id="btn-reveal-secret" class="secondary" type="button" aria-controls="backup-secret" data-i18n="backup.reveal">Reveal</button>
           <button id="btn-copy-secret" type="button" data-i18n="backup.copy">Copy</button>
-          <button id="btn-backup-done" class="secondary" type="button" data-i18n="backup.done">I've saved it — lock export</button>
+          <!-- #683: disabled until the secret has been revealed or copied; opens a confirm step. -->
+          <button id="btn-backup-lock" class="secondary" type="button" disabled aria-describedby="backup-lock-hint" data-i18n="backup.done">I've saved it — lock export</button>
+        </div>
+        <p class="muted small" id="backup-lock-hint" data-i18n="backup.lockHint">Reveal or copy your key first.</p>
+        <div id="backup-lock-confirm" class="hidden" role="alertdialog" aria-labelledby="backup-lock-confirm-text">
+          <p id="backup-lock-confirm-text"><strong data-i18n="backup.confirmText">After this, the key can never be shown again. Have you stored it somewhere safe?</strong></p>
+          <div class="row">
+            <button id="btn-backup-lock-cancel" type="button" data-i18n="backup.confirmCancel">Cancel</button>
+            <button id="btn-backup-done" class="secondary" type="button" data-i18n="backup.confirmLock">Yes, lock export</button>
+          </div>
         </div>
         <p class="muted small" id="backup-copy-status" role="status" aria-live="polite"></p>
       </section>
@@ -263,6 +273,14 @@
           <input id="withdraw-memo-input" type="text" placeholder="Memo (optional — required by some exchanges)" aria-label="Withdraw memo (optional)" data-i18n-attr="placeholder:earnings.memo,aria-label:earnings.memo" />
         </div>
         <p class="muted small" id="withdraw-memo-hint" data-i18n="earnings.memoHint">If your exchange requires a memo, enter it, or funds may be lost.</p>
+        <!-- #682: shown before signing a withdraw to another address. -->
+        <div id="withdraw-confirm" class="hidden" role="alertdialog" aria-labelledby="withdraw-confirm-text">
+          <p id="withdraw-confirm-text"></p>
+          <div class="row">
+            <button id="btn-withdraw-cancel" type="button">Cancel</button>
+            <button id="btn-withdraw-confirm" class="secondary" type="button">Confirm and sign</button>
+          </div>
+        </div>
         <p class="muted small" id="bank-withdraw-status" role="status" aria-live="polite"></p>
 
         <div class="row" style="margin-top: 0.75rem">

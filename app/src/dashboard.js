@@ -47,6 +47,7 @@ const el = {
   accountSwitcher: document.getElementById('account-switcher'),
   accountSelect: document.getElementById('account-select'),
   btnAddWallet: document.getElementById('btn-add-wallet'),
+  btnDisconnect: document.getElementById('btn-disconnect'), // #681
 };
 
 initI18n();
@@ -144,6 +145,7 @@ async function activate(wallet, address, opts = {}) {
   const existing = state.identities.get(address);
   if (existing) Object.assign(existing, { wallet, walletId });
   else state.identities.set(address, { address, wallet, walletId, sessionToken: null, sessionExpiresAt: 0 });
+  el.btnDisconnect?.classList.remove('hidden');
   await switchIdentity(address, wallet);
 }
 
@@ -213,6 +215,35 @@ function startLiveUpdates() {
   });
   state.channel.ready.catch((err) => log(`Could not load questions: ${err.message}`));
 }
+
+// #681: end the in-memory session without a reload. Stops polling, forgets
+// every identity's session token and wallet, clears the rendered questions
+// and spend, and shows the connect panel again. A quick-start key stays in
+// this browser.
+async function disconnectWallet() {
+  state.channel?.close();
+  state.channel = null;
+  clearCountdowns();
+  try {
+    if (typeof kit.disconnect === 'function') await kit.disconnect();
+  } catch {
+    // Not every wallet module supports disconnect.
+  }
+  state.identities.clear();
+  Object.assign(state, { address: null, activeWallet: null, sessionToken: null, sessionExpiresAt: 0, lastData: null });
+  state.items.clear();
+  el.payerAddress.textContent = '';
+  el.questionList.replaceChildren();
+  for (const stat of document.querySelectorAll('#panel-dashboard [id^="stat-"]')) stat.textContent = '—';
+  el.dashboard.classList.add('hidden');
+  el.accountSwitcher?.classList.add('hidden');
+  el.btnDisconnect?.classList.add('hidden');
+  el.connect.classList.remove('hidden');
+  setConnectButtonsBusy(false);
+  log('Disconnected.');
+}
+
+el.btnDisconnect?.addEventListener('click', disconnectWallet);
 
 el.btnRefresh.addEventListener('click', async () => {
   if (!state.channel) return;

@@ -6,7 +6,7 @@ import { initI18n, t, onLocaleChange } from './i18n.js';
 import { initA11y } from './a11y.js';
 import { StrKey } from '@stellar/stellar-sdk';
 import { buildStakeXdr, buildWithdrawXdr, buildWithdrawToXdr } from './contractCalls.js';
-import { stroopsFromUsdcInput } from './units.js';
+import { stroopsFromUsdcInput, usdcFromStroops } from './units.js';
 import { initBankWithdraw } from './anchor.js';
 import { dndPayload, inDndWindow } from './dnd.js';
 import { initPwa } from './pwa.js';
@@ -104,6 +104,16 @@ const el = {
   recoveryThreshold: document.getElementById('recovery-threshold'),
   recoveryShareCount: document.getElementById('recovery-share-count'),
   recoveryInput: document.getElementById('recovery-input'),
+  // #683 lock confirmation, #681 disconnect
+  btnBackupLock: document.getElementById('btn-backup-lock'),
+  backupLockHint: document.getElementById('backup-lock-hint'),
+  backupLockConfirm: document.getElementById('backup-lock-confirm'),
+  btnBackupLockCancel: document.getElementById('btn-backup-lock-cancel'),
+  btnDisconnect: document.getElementById('btn-disconnect'),
+  withdrawConfirm: document.getElementById('withdraw-confirm'),
+  withdrawConfirmText: document.getElementById('withdraw-confirm-text'),
+  btnWithdrawConfirm: document.getElementById('btn-withdraw-confirm'),
+  btnWithdrawCancel: document.getElementById('btn-withdraw-cancel'),
 };
 
 initI18n();
@@ -377,6 +387,7 @@ el.btnRevealSecret.addEventListener('click', async () => {
       return;
     }
     el.backupSecret.value = (await state.localWallet?.exportSecret()) || '';
+    if (el.backupSecret.value) markBackupSeen();
   }
   el.backupSecret.type = revealed ? 'text' : 'password';
   el.btnRevealSecret.textContent = t(revealed ? 'backup.hide' : 'backup.reveal');
@@ -405,9 +416,38 @@ el.btnCopySecret.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(secret);
     el.backupCopyStatus.textContent = t('backup.copied');
+    markBackupSeen();
   } catch (err) {
     el.backupCopyStatus.textContent = t('backup.copyFailed', { error: err.message });
   }
+});
+
+// #683: locking is a one-way door on user funds. The lock button stays
+// disabled until the secret was revealed or copied in this session, and
+// clicking it only opens a confirm step; btn-backup-done (above) is the
+// explicit "Yes, lock export" inside that step. Cancel leaves the key
+// exportable.
+function markBackupSeen() {
+  if (!el.btnBackupLock) return;
+  el.btnBackupLock.disabled = false;
+  el.backupLockHint?.classList.add('hidden');
+}
+
+function closeBackupLockConfirm() {
+  el.backupLockConfirm?.classList.add('hidden');
+  el.btnBackupLock?.classList.remove('hidden');
+  el.btnBackupLock?.focus();
+}
+
+el.btnBackupLock?.addEventListener('click', () => {
+  if (el.btnBackupLock.disabled) return;
+  el.btnBackupLock.classList.add('hidden');
+  el.backupLockConfirm.classList.remove('hidden');
+  el.btnBackupLockCancel.focus(); // safe default
+});
+el.btnBackupLockCancel?.addEventListener('click', closeBackupLockConfirm);
+el.backupLockConfirm?.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeBackupLockConfirm();
 });
 
 // --- Social recovery (client-side Shamir split, no backend involvement) ---
@@ -528,6 +568,7 @@ async function activateWallet(wallet, address) {
   state.address = address;
   log(`Connected wallet ${address}`);
   el.workerAddress.textContent = address;
+  el.btnDisconnect?.classList.remove('hidden');
   await routeAfterConnect();
   setConnectButtonsBusy(false);
 }
@@ -542,13 +583,55 @@ async function hasUsdcTrustline(address) {
   );
 }
 
+// #682: fail closed. A missing account, a missing trustline and a Horizon
+// outage all stop the withdraw before signing, each with its own message.
+async function assertCanReceiveUsdc(address) {
+  let res;
+  try {
+    res = await fetch(`${HORIZON_URL}/accounts/${address}`);
+  } catch (err) {
+    throw new Error(`couldn't check the payout address (Horizon unreachable: ${err.message}) — try again later`);
+  }
+  if (res.status === 404) {
+    throw new Error('payout address does not exist on the network yet — fund it and add a USDC trustline first');
+  }
+  if (!res.ok) throw new Error(`couldn't check the payout address (Horizon returned ${res.status}) — try again later`);
+  const account = await res.json();
+  const ok = (account.balances || []).some(
+    (b) => b.asset_code === USDC_ASSET_CODE && b.asset_issuer === USDC_ASSET_ISSUER
+  );
+  if (!ok) throw new Error('payout address has no USDC trustline for this issuer — add one before withdrawing to it');
+}
+
+// #682: inline confirm step showing the exact amount, full address and memo.
+function confirmWithdraw({ amountStroops, beneficiary, memo }) {
+  if (!el.withdrawConfirm) return Promise.resolve(false);
+  el.withdrawConfirmText.textContent =
+    `Send ${usdcFromStroops(amountStroops)} USDC to ${beneficiary} with memo: ${memo || 'none'}?`;
+  el.withdrawConfirm.classList.remove('hidden');
+  el.btnWithdrawCancel.focus();
+  return new Promise((resolve) => {
+    const done = (value) => {
+      el.withdrawConfirm.classList.add('hidden');
+      el.btnWithdrawConfirm.removeEventListener('click', onYes);
+      el.btnWithdrawCancel.removeEventListener('click', onNo);
+      resolve(value);
+    };
+    const onYes = () => done(true);
+    const onNo = () => done(false);
+    el.btnWithdrawConfirm.addEventListener('click', onYes);
+    el.btnWithdrawCancel.addEventListener('click', onNo);
+  });
+}
+
 async function routeAfterConnect() {
   try {
     const ready = await hasUsdcTrustline(state.address);
     showPanel(ready ? 'online' : 'onboard');
     if (ready) {
       refreshEarnings();
-      setInterval(refreshEarnings, 20_000);
+      clearInterval(state.earningsHandle);
+      state.earningsHandle = setInterval(refreshEarnings, 20_000);
       startCategoryDemandPolling();
     }
   } catch (err) {
@@ -707,6 +790,50 @@ function goOffline() {
   stopCountdown();
   log('Disconnected from dispatch channel');
 }
+
+// #681: end the in-memory session without reloading. Stops every stream and
+// poll, forgets the session token and wallet, clears rendered personal data
+// and returns to the connect panel. A quick-start key stays in this browser
+// (removing it is a separate, destructive action).
+async function disconnectWallet() {
+  goOffline();
+  clearInterval(state.earningsHandle);
+  state.earningsHandle = null;
+  stopCategoryDemandPolling();
+  const wasQuickStart = state.activeWallet === state.localWallet && state.localWallet;
+  try {
+    if (!wasQuickStart && typeof state.activeWallet?.disconnect === 'function') {
+      await state.activeWallet.disconnect();
+    }
+  } catch {
+    // Not every wallet module supports disconnect; the local reset below is what matters.
+  }
+  Object.assign(state, {
+    activeWallet: null,
+    address: null,
+    currentQuestion: null,
+    sessionToken: null,
+    sessionExpiresAt: 0,
+    lastDraft: null,
+  });
+  el.workerAddress.textContent = '';
+  el.backupSecret.value = '';
+  for (const id of ['earnings-balance', 'earnings-owed', 'earnings-history', 'question-text']) {
+    const node = document.getElementById(id);
+    if (node) node.textContent = '';
+  }
+  document.querySelectorAll('main .panel').forEach((panel) => panel.classList.add('hidden'));
+  document.getElementById('panel-connect')?.classList.remove('hidden');
+  el.btnDisconnect?.classList.add('hidden');
+  setConnectButtonsBusy(false);
+  log(
+    wasQuickStart
+      ? 'Disconnected. Your quick-start key is still stored in this browser; clear this site\'s data to remove it.'
+      : 'Disconnected.',
+  );
+}
+
+el.btnDisconnect?.addEventListener('click', disconnectWallet);
 
 // --- Question / answer flow --------------------------------------------------
 
@@ -940,6 +1067,18 @@ el.btnWithdraw.addEventListener('click', async () => {
     if (!owedRes.ok) throw new Error(`could not look up accrued balance: ${owedRes.status}`);
     const { owedStroops } = await owedRes.json();
     if (BigInt(owedStroops) <= 0n) throw new Error('nothing accrued to withdraw yet');
+
+    // #682: for a payout to another address, check it can receive USDC and
+    // get an explicit confirmation before any signature prompt. Own-address
+    // withdrawals keep the one-click flow.
+    if (beneficiary && beneficiary !== state.address) {
+      await assertCanReceiveUsdc(beneficiary);
+      const confirmed = await confirmWithdraw({ amountStroops: owedStroops, beneficiary, memo: memoRaw });
+      if (!confirmed) {
+        log('Withdraw cancelled — nothing was signed.');
+        return;
+      }
+    }
 
     log('Building withdraw transaction…');
     const xdr = beneficiary
