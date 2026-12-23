@@ -30,6 +30,5 @@ export default defineConfig({
   ],
   webServer: [
     { command: 'npm run build && npx vite preview --port 4173 --strictPort', port: 4173, reuseExistingServer: !process.env.CI, env: { ALLOW_LOCAL_BACKEND: '1' } },
-    { command: 'npx vite ../landing --port 4174 --strictPort', port: 4174, reuseExistingServer: !process.env.CI },
   ],
 });

@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { formatStroopsUsdc, formatTimestamp, fraudCandidates } from './adminData.js';
+import {
+  formatStroopsUsdc,
+  formatTimestamp,
+  fraudCandidates,
+  parseFraudThreshold,
+  DEFAULT_FRAUD_THRESHOLD,
+} from './adminData.js';
 
 describe('formatTimestamp (#576)', () => {
   it('uses a dash for missing or invalid reporting times', () => {
@@ -61,5 +67,29 @@ describe('fraudCandidates (#450)', () => {
   it('re-filters when the threshold changes', () => {
     expect(fraudCandidates(workers, 0.95).map((w) => w.workerId)).toEqual(['C', 'A', 'F', 'B']);
     expect(fraudCandidates(workers, 0).map((w) => w.workerId)).toEqual([]);
+  });
+});
+
+describe('parseFraudThreshold (#728)', () => {
+  it('falls back to the 0.5 default when the stored value is unset', () => {
+    expect(DEFAULT_FRAUD_THRESHOLD).toBe(0.5);
+    expect(parseFraudThreshold(null)).toBe(0.5);
+    expect(parseFraudThreshold(undefined)).toBe(0.5);
+    expect(parseFraudThreshold('')).toBe(0.5);
+    expect(parseFraudThreshold('   ')).toBe(0.5);
+  });
+
+  it('falls back to the default for non-numeric or out-of-range values', () => {
+    expect(parseFraudThreshold('abc')).toBe(0.5);
+    expect(parseFraudThreshold('-1')).toBe(0.5);
+    expect(parseFraudThreshold('1.5')).toBe(0.5);
+    expect(parseFraudThreshold('NaN')).toBe(0.5);
+  });
+
+  it('parses valid thresholds including 0 and 0.7', () => {
+    expect(parseFraudThreshold('0')).toBe(0);
+    expect(parseFraudThreshold('0.7')).toBe(0.7);
+    expect(parseFraudThreshold(' 0.25 ')).toBe(0.25);
+    expect(parseFraudThreshold('1')).toBe(1);
   });
 });
