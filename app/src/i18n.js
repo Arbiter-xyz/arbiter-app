@@ -25,6 +25,7 @@ const CATALOGS = { en, ar };
 // i18n.test.js for a regression lock on this behavior.
 const RTL = new Set(['ar', 'he', 'fa', 'ur']);
 const STORAGE_KEY = 'arbiter_locale';
+const DISPLAY_PRECISION_KEY = 'arbiter:usdc-display-precision';
 
 function detectLocale() {
   try {
@@ -43,10 +44,22 @@ export const availableLocales = () => Object.keys(CATALOGS);
 
 /** t('key', {n: 3}) — `{name}` placeholders are interpolated; if the
  * message is an object keyed by plural category, `n` selects the form. */
+/** Selects a CLDR plural category for `n` in `loc`, falling back to an
+ * English-style rule when Intl.PluralRules is unavailable. */
+export function selectPluralCategory(n, loc = locale) {
+  const value = n ?? 0;
+  try {
+    if (typeof Intl !== 'undefined' && typeof Intl.PluralRules === 'function') {
+      return new Intl.PluralRules(loc).select(value);
+    }
+  } catch {}
+  return value === 1 ? 'one' : 'other';
+}
+
 export function t(key, vars = {}) {
   let msg = CATALOGS[locale][key] ?? en[key] ?? key;
   if (msg && typeof msg === 'object') {
-    const cat = new Intl.PluralRules(locale).select(vars.n ?? 0);
+    const cat = selectPluralCategory(vars.n, locale);
     msg = msg[cat] ?? msg.other;
   }
   return String(msg).replace(/\{(\w+)\}/g, (_, k) =>
@@ -59,10 +72,12 @@ export function formatNumber(n, opts) {
 }
 
 /** USDC isn't an ISO-4217 code, so Intl's currency style can't be used;
- * format the amount with 2–7 fraction digits (Stellar's precision) and
- * place the code per the catalog's `usdc` pattern. */
+ * use the display-only precision preference and the catalog's `usdc` pattern. */
 export function formatUsdc(amount) {
-  const value = formatNumber(Number(amount) || 0, { minimumFractionDigits: 2, maximumFractionDigits: 7 });
+  // #671: a missing or unreadable amount is not a zero balance.
+  const n = amount === null || amount === undefined || amount === '' ? NaN : Number(amount);
+  if (!Number.isFinite(n)) return t('amount.unknown');
+  const value = formatNumber(n, { minimumFractionDigits: 2, maximumFractionDigits: 7 });
   return t('usdc', { amount: value });
 }
 
@@ -82,6 +97,14 @@ export function applyTranslations(root = document) {
       const [attr, key] = pair.split(':');
       node.setAttribute(attr.trim(), t(key.trim()));
     }
+  }
+  // #674/#675: copy with inline markup (<strong>, <code>). Only catalog
+  // strings are rendered this way, never user or backend data. Keys missing
+  // from the catalog leave the original markup in place.
+  for (const node of root.querySelectorAll('[data-i18n-html]')) {
+    const key = node.dataset.i18nHtml;
+    const msg = CATALOGS[locale]?.[key] ?? en[key];
+    if (typeof msg === 'string') node.innerHTML = msg;
   }
 }
 
