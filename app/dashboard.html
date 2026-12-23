@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' %%CSP_SCRIPT_ORIGINS%%; connect-src 'self' %%CSP_ORIGINS%%; img-src 'self' data: %%CSP_ORIGINS%%; style-src 'self' 'unsafe-inline'; worker-src 'self'; object-src 'none'; base-uri 'none'" />
     <title>Arbiter — Buyer Dashboard</title>
+    <script src="/theme-init.js"></script>
     <link rel="stylesheet" href="/src/style.css" />
     <script type="module" src="/src/theme.js"></script>
   </head>
@@ -28,8 +29,9 @@
           </select>
         </label>
         <div id="account-switcher" class="account-switcher hidden">
-          <select id="account-select" aria-label="Active wallet"></select>
+          <select id="account-select" aria-label="Active wallet" data-i18n-attr="aria-label:dash.activeWallet"></select>
           <button id="btn-add-wallet" class="secondary small" type="button">+ Add wallet</button>
+          <button id="btn-disconnect" class="secondary small hidden" type="button" data-i18n="session.disconnect">Disconnect</button>
         </div>
       </header>
 
@@ -42,7 +44,6 @@
         <div class="row">
           <div>
             <strong id="payer-address"></strong>
-            <div class="muted small" data-i18n="dash.connected">connected</div>
             <div class="muted small" id="live-status" role="status" aria-live="polite" data-i18n="dash.connected">connected</div>
           </div>
           <button id="btn-refresh" class="secondary" data-i18n="dash.refresh">Refresh</button>
@@ -51,13 +52,12 @@
         <div class="dashboard-stats">
           <div>
             <div class="muted small" data-i18n="dash.spent">Total spent</div>
-            <strong id="stat-spend">0.00 USDC</strong>
+            <strong id="stat-spend">—</strong>
             <button type="button" class="ghost" data-usdc-precision-toggle>Toggle USDC decimals</button>
           </div>
           <div>
-            <div class="muted small" data-i18n="dash.count">Questions tracked</div>
             <div class="muted small" data-i18n="dash.tracked">Questions tracked</div>
-            <strong id="stat-count">0</strong>
+            <strong id="stat-count">—</strong>
           </div>
           <div>
             <div class="muted small" data-i18n="dash.success">Success rate</div>
@@ -66,15 +66,16 @@
         </div>
         <section class="spend-calendar" aria-labelledby="spend-calendar-heading"><div class="row"><h2 id="spend-calendar-heading">Spend by day</h2><span id="spend-calendar-total" class="muted small"></span></div><div id="spend-calendar-grid" class="spend-calendar-grid" role="list" aria-label="Daily spend calendar"></div><p class="muted small">Derived from the question records returned to this dashboard.</p></section>
 
-        <p class="fund-safety small" id="fund-safety">
+        <p class="fund-safety small" id="fund-safety" data-i18n-html="dash.fundSafety">
           Your funds are never permanently stuck. If a question stays pending past the contract's
           refund timeout, <strong>anyone</strong> — including you — can call the permissionless
           <code>refund_timeout()</code> to return your payment, even if Arbiter's backend goes down.
         </p>
 
-        <ul id="question-list" class="question-list" aria-live="polite" aria-relevant="additions text">
-          <li class="muted small" id="question-list-empty" data-i18n="dash.empty">No questions yet.</li>
+        <ul id="question-list" class="question-list" aria-live="polite" aria-relevant="additions text" aria-busy="true">
+          <li class="muted small" id="question-list-empty" data-i18n="dash.loading">Loading your questions…</li>
         </ul>
+        <p id="question-announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
       </section>
 
       <section class="panel">

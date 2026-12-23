@@ -2,10 +2,7 @@
 // registration (the SW also precaches the static shell), a custom install
 // button driven by beforeinstallprompt, and an honest offline banner — the
 // SSE dispatch channel can't work offline, so we say so instead of faking it.
-//
-// The SW's IndexedDB answer queue (see flushAnswerQueue in app/public/sw.js)
-// is owned by the page: we register Background Sync for it and, as a fallback
-// for browsers without the SyncManager, ask the SW to flush on reconnect.
+// Answers are not queued offline; there is no Background Sync here.
 import { t } from './i18n.js';
 import { webPushSupported } from './platform.js';
 
@@ -65,9 +62,7 @@ export function initPwa() {
   window.addEventListener('appinstalled', () => btnInstall?.classList.add('hidden'));
 
   const syncOnline = () => {
-    const online = navigator.onLine;
-    banner?.classList.toggle('hidden', online);
-    if (online) requestAnswerQueueSync();
+    banner?.classList.toggle('hidden', navigator.onLine);
   };
   window.addEventListener('online', syncOnline);
   window.addEventListener('offline', syncOnline);

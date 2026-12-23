@@ -194,7 +194,8 @@
 
     render();
 
-    fetch("/price")
+    const API_BASE = window.ARBITER_API_BASE || "https://arbiter-backend-production-4e43.up.railway.app";
+    fetch(`${API_BASE}/price`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!data || typeof data !== "object") return;
