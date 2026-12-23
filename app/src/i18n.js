@@ -62,8 +62,10 @@ export function formatNumber(n, opts) {
 /** USDC isn't an ISO-4217 code, so Intl's currency style can't be used;
  * use the display-only precision preference and the catalog's `usdc` pattern. */
 export function formatUsdc(amount) {
-  const precision = localStorage.getItem(DISPLAY_PRECISION_KEY) === '7' ? 7 : 2;
-  const value = formatNumber(Number(amount) || 0, { minimumFractionDigits: precision, maximumFractionDigits: precision });
+  // #671: a missing or unreadable amount is not a zero balance.
+  const n = amount === null || amount === undefined || amount === '' ? NaN : Number(amount);
+  if (!Number.isFinite(n)) return t('amount.unknown');
+  const value = formatNumber(n, { minimumFractionDigits: 2, maximumFractionDigits: 7 });
   return t('usdc', { amount: value });
 }
 

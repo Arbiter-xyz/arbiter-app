@@ -1,5 +1,6 @@
 export default {
   usdc: '{amount} USDC',
+  'amount.unknown': '—',
   'lang.label': 'اللغة',
   'skip': 'تخطَّ إلى المحتوى الرئيسي',
   'console.tag': 'لوحة العامل',

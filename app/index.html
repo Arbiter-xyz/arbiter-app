@@ -67,7 +67,7 @@
           <input id="apikey-amount" type="number" min="1" step="1" placeholder="Top-up (USDC)" data-i18n-attr="placeholder:apikey.amountPlaceholder" required />
           <button id="btn-apikey-checkout" type="submit" data-i18n="apikey.checkout">Continue to checkout</button>
         </form>
-        <p class="muted small" id="apikey-checkout-status"></p>
+        <p class="muted small" id="apikey-checkout-status" role="status"></p>
 
         <div id="apikey-reveal" class="hidden warning">
           <h3 data-i18n="apikey.revealHeading">⚠ Your API key — shown once</h3>
@@ -80,7 +80,7 @@
             <input id="apikey-reveal-input" type="text" readonly value="" aria-label="API key" data-i18n-attr="aria-label:apikey.keyLabel" />
             <button id="btn-copy-apikey" class="secondary" type="button" data-i18n="apikey.copy">Copy</button>
           </div>
-          <p class="muted small" id="apikey-copy-status"></p>
+          <p class="muted small" id="apikey-copy-status" role="status"></p>
         </div>
 
         <div id="apikey-account" class="hidden">
@@ -94,7 +94,7 @@
                  account page sends; this panel has no authenticated session. -->
             <a id="link-apikey-topup" class="button secondary" href="/customer.html" data-i18n="apikey.topup">Top up on your account page</a>
           </div>
-          <p class="muted small" id="apikey-account-status"></p>
+          <p class="muted small" id="apikey-account-status" role="status"></p>
         </div>
       </section>
 
@@ -178,7 +178,7 @@
         <div id="category-demand" class="category-demand" aria-live="polite" aria-labelledby="demand-heading">
           <div class="muted small" id="demand-heading" data-i18n="demand.title">Live demand — categories short on workers right now</div>
           <ul id="category-demand-list" class="category-demand-list"></ul>
-          <p id="category-demand-status" class="muted small"></p>
+          <p id="category-demand-status" class="muted small" role="status"></p>
         </div>
 
         <fieldset id="alert-prefs" class="alert-prefs">
@@ -233,7 +233,7 @@
           <label><span data-i18n="dnd.from">From</span> <input id="dnd-start" type="time" value="00:00" /></label>
           <label><span data-i18n="dnd.to">To</span> <input id="dnd-end" type="time" value="07:00" /></label>
           <button id="btn-dnd-save" class="secondary" type="button">Save</button>
-          <p id="dnd-status" class="muted small"></p>
+          <p id="dnd-status" class="muted small" role="status"></p>
         </fieldset>
       </section>
 

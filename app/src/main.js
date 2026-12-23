@@ -19,6 +19,7 @@ import { enrollBiometricUnlock, authorizeSecretReveal } from './biometricUnlock.
 import { ensureSession as ensureSharedSession } from './session.js';
 import { initErrorReporting } from './errorReporting.js';
 import { initSessionReplay } from './sessionReplay.js';
+import { assertSignedBy } from './signing.js';
 
 // Client-side telemetry (issues #106/#107). Both are no-ops unless the
 // matching env var is set at build time, and both scrub/mask sensitive
@@ -948,6 +949,7 @@ el.btnWithdraw.addEventListener('click', async () => {
       address: state.address,
       networkPassphrase: Networks.TESTNET,
     });
+    assertSignedBy(signedTxXdr, state.address, Networks.TESTNET); // #680
     const res = await fetch(`${BACKEND_URL}/sponsor/withdraw`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1021,6 +1023,7 @@ el.stakeForm.addEventListener('submit', async (evt) => {
       address: state.address,
       networkPassphrase: Networks.TESTNET,
     });
+    assertSignedBy(signedTxXdr, state.address, Networks.TESTNET); // #680
     const res = await fetch(`${BACKEND_URL}/sponsor/stake`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1234,6 +1237,19 @@ const dndPrefs = loadJson(DND_PREFS_KEY, { enabled: false, start: '00:00', end: 
 el.dndEnabled.checked = dndPrefs.enabled;
 el.dndStart.value = dndPrefs.start;
 el.dndEnd.value = dndPrefs.end;
+
+// #667: mark the time inputs invalid (and point them at the status line)
+// when the window is zero-length, so screen readers hear why Save failed.
+function syncDndValidity() {
+  const invalid = el.dndEnabled.checked && (el.dndStart.value || '00:00') === (el.dndEnd.value || '07:00');
+  for (const input of [el.dndStart, el.dndEnd]) {
+    input.setAttribute('aria-invalid', String(invalid));
+    if (invalid) input.setAttribute('aria-describedby', 'dnd-status');
+    else input.removeAttribute('aria-describedby');
+  }
+}
+el.btnDndSave.addEventListener('click', syncDndValidity);
+for (const input of [el.dndStart, el.dndEnd, el.dndEnabled]) input.addEventListener('change', syncDndValidity);
 
 el.btnDndSave.addEventListener('click', async () => {
   const start = el.dndStart.value || '00:00';
