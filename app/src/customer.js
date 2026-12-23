@@ -20,6 +20,7 @@ import { formatUsdc } from './format.js';
 import { RequestTimeoutError } from './fetchTimeout.js';
 import { safeGet, safeSet, safeRemove } from './storage.js';
 import { fetchWithTimeout } from './fetchTimeout.js';
+import { isSafeCheckoutUrl } from './checkoutUrl.js';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
 // #456: after a successful checkout, re-fetch the balance once more after
@@ -234,6 +235,8 @@ el.btnTopUp.addEventListener('click', async () => {
       body: JSON.stringify({ successUrl: `${here}?checkout=success`, cancelUrl: `${here}?checkout=cancel` }),
     });
     if (!checkoutUrl) throw new Error('checkout session had no redirect url');
+    // #265: never navigate the whole page to a non-https target.
+    if (!isSafeCheckoutUrl(checkoutUrl)) throw new Error('checkout session returned an unsafe redirect url');
     window.location.href = checkoutUrl;
   } catch (err) {
     if (err.message !== 'unauthorized') log(`Could not start checkout: ${err.message}`);
