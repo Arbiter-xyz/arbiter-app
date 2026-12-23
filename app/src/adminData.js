@@ -2,6 +2,12 @@
 // the data shaping it relies on lives here where it can be unit-tested).
 import { usdcFromStroops } from './units.js';
 
+export function formatTimestamp(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
+}
+
 /**
  * Exact USDC text for a stroop amount, for the Transactions table (issue #451).
  * Never rounds: 1 stroop is `0.0000001`. Trailing zeros beyond two decimals are

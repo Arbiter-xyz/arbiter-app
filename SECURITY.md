@@ -35,6 +35,17 @@ on-chain contract (report to
 [arbiter-contract](https://github.com/Arbiter-xyz/arbiter-contract)), and
 findings that require a compromised host or already-leaked secret.
 
+### Client-side URL validation is not an SSRF boundary
+
+Frontend checks such as `isPlausibleWebhookUrl` in `app/src/customer.js` are
+UX guards only — they reject obviously malformed or non-`https://` webhook
+URLs before a request is made. They are **not** an SSRF gate: a browser cannot
+reach internal services on behalf of the server, and any host the client
+accepts is still subject to the backend's own validation and egress controls.
+SSRF enforcement lives in the backend (report to
+[arbiter-backend](https://github.com/Arbiter-xyz/arbiter-backend)); do not
+rely on client-side URL checks for that purpose.
+
 ## Deployment status
 
 This is presently a **testnet-only** deployment. It is production-shaped,

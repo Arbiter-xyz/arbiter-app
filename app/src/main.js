@@ -1,8 +1,8 @@
 import { Networks } from '@creit.tech/stellar-wallets-kit';
-import { openSecureLocalWallet } from './localWallet.js';
+import { openSecureLocalWallet, lockedExportMessage } from './localWallet.js';
 import { createWalletKit, wireConnectButtons } from './wallet.js';
 import { consumeReferralCode } from './referral.js';
-import { initI18n, t } from './i18n.js';
+import { initI18n, t, onLocaleChange } from './i18n.js';
 import { initA11y } from './a11y.js';
 import { StrKey } from '@stellar/stellar-sdk';
 import { buildStakeXdr, buildWithdrawXdr, buildWithdrawToXdr } from './contractCalls.js';
@@ -12,14 +12,17 @@ import { initBankWithdraw } from './anchor.js';
 import { dndPayload, inDndWindow } from './dnd.js';
 import { initPwa } from './pwa.js';
 import { isNativeShell } from './platform.js';
+import { ACTIVITY_WEEKS, buildActivityCells, normalizeAnalytics, renderActivityHeatmap } from './activityHeatmap.js';
+import { createCategoryDemand } from './categoryDemand.js';
 
 initI18n();
 initPwa();
 import { renderFencedCode } from './codeBlocks.js';
 import { enrollBiometricUnlock, authorizeSecretReveal } from './biometricUnlock.js';
-import { ensureSession as ensureSharedSession } from './session.js';
+import { createWorkerSession } from './session.js';
 import { initErrorReporting } from './errorReporting.js';
 import { initSessionReplay } from './sessionReplay.js';
+import { assertSignedBy } from './signing.js';
 
 // Client-side telemetry (issues #106/#107). Both are no-ops unless the
 // matching env var is set at build time, and both scrub/mask sensitive
@@ -104,6 +107,16 @@ const el = {
   recoveryThreshold: document.getElementById('recovery-threshold'),
   recoveryShareCount: document.getElementById('recovery-share-count'),
   recoveryInput: document.getElementById('recovery-input'),
+  // #683 lock confirmation, #681 disconnect
+  btnBackupLock: document.getElementById('btn-backup-lock'),
+  backupLockHint: document.getElementById('backup-lock-hint'),
+  backupLockConfirm: document.getElementById('backup-lock-confirm'),
+  btnBackupLockCancel: document.getElementById('btn-backup-lock-cancel'),
+  btnDisconnect: document.getElementById('btn-disconnect'),
+  withdrawConfirm: document.getElementById('withdraw-confirm'),
+  withdrawConfirmText: document.getElementById('withdraw-confirm-text'),
+  btnWithdrawConfirm: document.getElementById('btn-withdraw-confirm'),
+  btnWithdrawCancel: document.getElementById('btn-withdraw-cancel'),
 };
 
 initI18n();
@@ -204,105 +217,21 @@ function showPanel(name) {
     el[key].classList.toggle('hidden', key !== name);
   }
   el.earnings.classList.toggle('hidden', name !== 'online');
+  if (name === 'online') categoryDemand.start();
+  else categoryDemand.stop();
 }
 
 function selectedCategories() {
   return [...el.categoryPicker.querySelectorAll('input[type=checkbox]:checked')].map((c) => c.value);
 }
 
-// --- Live category-demand heatmap (issue #77) -----------------------------
-//
-// Reads the same smoothed per-category online-worker counts dispatch.js
-// already computes internally (getSmoothedOnlineWorkerCount() /
-// computeSmoothedCount()) via GET /categories/demand, and paints a small
-// bar next to each category checkbox so a worker can see which topics are
-// short on workers before going online. Degrades gracefully (bars hidden,
-// no broken UI) when the backend is unreachable, matching the trustLive
-// pattern in landing/script.js.
+// --- Live category-demand heatmap (issue #77, module in categoryDemand.js #625) ---
+// Polling runs only while the online panel is visible; showPanel() starts/stops it.
 
-const DEMAND_REFRESH_MS = 30_000;
-let demandRefreshHandle = null;
-
-function demandBarFor(category) {
-  const label = el.categoryPicker.querySelector(`label[data-category="${category}"]`);
-  return label ? label.querySelector('.category-demand-bar') : null;
-}
-
-function renderCategoryDemand(demand) {
-  // demand: { [category]: smoothedOnlineWorkerCount }
-  const counts = Object.values(demand).filter((n) => Number.isFinite(n));
-  const max = counts.length ? Math.max(...counts, 1) : 1;
-  for (const input of el.categoryPicker.querySelectorAll('input[type=checkbox]')) {
-    const bar = demandBarFor(input.value);
-    if (!bar) continue;
-    const count = Number.isFinite(demand[input.value]) ? demand[input.value] : 0;
-    // Scarcity = demand: fewer online workers means a taller bar.
-    const scarcity = 1 - count / max;
-    bar.style.width = `${Math.round(scarcity * 100)}%`;
-    bar.title = t('demand.workersOnline', { count });
-    bar.title = t('demand.workers', { n: count });
-    // Non-colour cue (WCAG 1.4.1): a text label + border style per level,
-    // so urgency is readable without perceiving the bar's colour or width.
-    const level = scarcity >= 0.66 ? 'high' : scarcity >= 0.33 ? 'medium' : 'low';
-    const tag = bar.parentElement.querySelector('.demand-level');
-    if (tag) {
-      tag.hidden = false;
-      tag.dataset.level = level;
-      tag.textContent = t(`demand.${level}`);
-      tag.title = bar.title;
-    }
-  }
-}
-
-function clearCategoryDemand() {
-  for (const bar of el.categoryPicker.querySelectorAll('.category-demand-bar')) {
-    bar.style.width = '0%';
-    bar.removeAttribute('title');
-    const tag = bar.parentElement.querySelector('.demand-level');
-    if (tag) tag.hidden = true;
-  }
-}
-
-// Set once the backend reports the endpoint missing (404): polling stops
-// and the heatmap stays hidden for the rest of the session (#489).
-let demandUnavailable = false;
-
-function stopCategoryDemandPolling() {
-  if (demandRefreshHandle) clearInterval(demandRefreshHandle);
-  demandRefreshHandle = null;
-}
-
-async function refreshCategoryDemand() {
-  if (demandUnavailable || document.hidden) return;
-  try {
-    const res = await fetch(`${BACKEND_URL}/categories/demand`);
-    if (res.status === 404) {
-      demandUnavailable = true;
-      stopCategoryDemandPolling();
-      clearCategoryDemand();
-      document.querySelectorAll('#category-demand').forEach((n) => n.classList.add('hidden'));
-      return;
-    }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    renderCategoryDemand(data.demand || {});
-  } catch (err) {
-    // Backend unreachable or malformed: hide the heatmap rather than
-    // leaving stale or broken bars in the picker.
-    clearCategoryDemand();
-  }
-}
-
-// Only started once the online panel is shown — never from the connect panel.
-function startCategoryDemandPolling() {
-  if (demandRefreshHandle || demandUnavailable) return;
-  refreshCategoryDemand();
-  demandRefreshHandle = setInterval(refreshCategoryDemand, DEMAND_REFRESH_MS);
-}
-
-document.addEventListener('visibilitychange', () => {
-  if (!demandRefreshHandle) return;
-  if (!document.hidden) refreshCategoryDemand();
+const categoryDemand = createCategoryDemand({
+  picker: el.categoryPicker,
+  backendUrl: BACKEND_URL,
+  t,
 });
 
 // A user clicking both connect options in quick succession could otherwise
@@ -342,6 +271,8 @@ el.btnQuickStart.addEventListener('click', async () => {
     showBackupPanel();
     log('Using a local, browser-held quick-start wallet (non-custodial — the key never leaves this browser).');
     if (localWallet.state === 'pending-backup') showBackupPanel();
+    // #260: remind users on every load that the fallback lock is weaker.
+    if (localWallet.state === 'locked-fallback') log(lockedExportMessage('locked-fallback'));
     await activateWallet(localWallet, address);
     setSupportWallet(address);
   } catch (err) {
@@ -375,6 +306,7 @@ el.btnRevealSecret.addEventListener('click', async () => {
       return;
     }
     el.backupSecret.value = (await state.localWallet?.exportSecret()) || '';
+    if (el.backupSecret.value) markBackupSeen();
   }
   el.backupSecret.type = revealed ? 'text' : 'password';
   el.btnRevealSecret.textContent = t(revealed ? 'backup.hide' : 'backup.reveal');
@@ -386,10 +318,10 @@ el.btnRevealSecret.addEventListener('click', async () => {
 // payload — can read the secret again, only request signatures.
 el.btnBackupDone.addEventListener('click', async () => {
   if (!state.localWallet) return;
-  await state.localWallet.lockExport();
+  const lockState = await state.localWallet.lockExport();
   el.backupSecret.value = '';
   el.backup.classList.add('hidden');
-  log('Backup confirmed — the quick-start key is now locked in this browser and can no longer be exported.');
+  log(lockedExportMessage(lockState));
 });
 
 el.btnCopySecret.addEventListener('click', async () => {
@@ -403,9 +335,38 @@ el.btnCopySecret.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(secret);
     el.backupCopyStatus.textContent = t('backup.copied');
+    markBackupSeen();
   } catch (err) {
     el.backupCopyStatus.textContent = t('backup.copyFailed', { error: err.message });
   }
+});
+
+// #683: locking is a one-way door on user funds. The lock button stays
+// disabled until the secret was revealed or copied in this session, and
+// clicking it only opens a confirm step; btn-backup-done (above) is the
+// explicit "Yes, lock export" inside that step. Cancel leaves the key
+// exportable.
+function markBackupSeen() {
+  if (!el.btnBackupLock) return;
+  el.btnBackupLock.disabled = false;
+  el.backupLockHint?.classList.add('hidden');
+}
+
+function closeBackupLockConfirm() {
+  el.backupLockConfirm?.classList.add('hidden');
+  el.btnBackupLock?.classList.remove('hidden');
+  el.btnBackupLock?.focus();
+}
+
+el.btnBackupLock?.addEventListener('click', () => {
+  if (el.btnBackupLock.disabled) return;
+  el.btnBackupLock.classList.add('hidden');
+  el.backupLockConfirm.classList.remove('hidden');
+  el.btnBackupLockCancel.focus(); // safe default
+});
+el.btnBackupLockCancel?.addEventListener('click', closeBackupLockConfirm);
+el.backupLockConfirm?.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeBackupLockConfirm();
 });
 
 // --- Social recovery (client-side Shamir split, no backend involvement) ---
@@ -522,10 +483,15 @@ if (linkedQuestion) log(`Opened from a notification for question ${linkedQuestio
 // gap.
 
 async function activateWallet(wallet, address) {
+  if (state.address !== address || state.activeWallet !== wallet) {
+    state.sessionToken = null;
+    state.sessionExpiresAt = 0;
+  }
   state.activeWallet = wallet;
   state.address = address;
   log(`Connected wallet ${address}`);
   el.workerAddress.textContent = address;
+  el.btnDisconnect?.classList.remove('hidden');
   await routeAfterConnect();
   setConnectButtonsBusy(false);
 }
@@ -540,6 +506,47 @@ async function hasUsdcTrustline(address) {
   );
 }
 
+// #682: fail closed. A missing account, a missing trustline and a Horizon
+// outage all stop the withdraw before signing, each with its own message.
+async function assertCanReceiveUsdc(address) {
+  let res;
+  try {
+    res = await fetch(`${HORIZON_URL}/accounts/${address}`);
+  } catch (err) {
+    throw new Error(`couldn't check the payout address (Horizon unreachable: ${err.message}) — try again later`);
+  }
+  if (res.status === 404) {
+    throw new Error('payout address does not exist on the network yet — fund it and add a USDC trustline first');
+  }
+  if (!res.ok) throw new Error(`couldn't check the payout address (Horizon returned ${res.status}) — try again later`);
+  const account = await res.json();
+  const ok = (account.balances || []).some(
+    (b) => b.asset_code === USDC_ASSET_CODE && b.asset_issuer === USDC_ASSET_ISSUER
+  );
+  if (!ok) throw new Error('payout address has no USDC trustline for this issuer — add one before withdrawing to it');
+}
+
+// #682: inline confirm step showing the exact amount, full address and memo.
+function confirmWithdraw({ amountStroops, beneficiary, memo }) {
+  if (!el.withdrawConfirm) return Promise.resolve(false);
+  el.withdrawConfirmText.textContent =
+    `Send ${usdcFromStroops(amountStroops)} USDC to ${beneficiary} with memo: ${memo || 'none'}?`;
+  el.withdrawConfirm.classList.remove('hidden');
+  el.btnWithdrawCancel.focus();
+  return new Promise((resolve) => {
+    const done = (value) => {
+      el.withdrawConfirm.classList.add('hidden');
+      el.btnWithdrawConfirm.removeEventListener('click', onYes);
+      el.btnWithdrawCancel.removeEventListener('click', onNo);
+      resolve(value);
+    };
+    const onYes = () => done(true);
+    const onNo = () => done(false);
+    el.btnWithdrawConfirm.addEventListener('click', onYes);
+    el.btnWithdrawCancel.addEventListener('click', onNo);
+  });
+}
+
 async function routeAfterConnect() {
   try {
     const ready = await hasUsdcTrustline(state.address);
@@ -547,7 +554,6 @@ async function routeAfterConnect() {
     if (ready) {
       refreshEarnings();
       setInterval(refreshEarnings, 20_000);
-      startCategoryDemandPolling();
     }
   } catch (err) {
     log(`Trustline check failed (${err.message}) — assuming onboarding is needed`);
@@ -590,7 +596,6 @@ el.btnOnboard.addEventListener('click', async () => {
 
     log(`Onboarded — account created and USDC trustline opened (tx ${hash}), zero XLM spent by you.`);
     showPanel('online');
-    startCategoryDemandPolling();
     refreshEarnings();
   } catch (err) {
     log(`Onboarding failed: ${err.message}`);
@@ -616,54 +621,7 @@ el.btnToggle.addEventListener('click', async () => {
   }
 });
 
-/** Proves control of this address once (a single signTransaction prompt,
- * same primitive already used for onboarding/staking — never signMessage,
- * whose conventions vary across wallets), then reuses the resulting bearer
- * session for both the SSE connection and every answer submission until it
- * expires. This exists because the backend now REQUIRES it for any
- * real-address workerId — see workerAuth.js. */
-async function ensureSession() {
-  if (state.sessionToken && Date.now() < state.sessionExpiresAt - 60_000) {
-    window.dispatchEvent(
-      new CustomEvent('arbiter:session', { detail: { address: state.address, token: state.sessionToken } }),
-    );
-    return state.sessionToken;
-  }
-
-  log('Proving control of your address (one signature)…');
-  const challengeRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session/challenge`, { method: 'POST' });
-  if (!challengeRes.ok) throw new Error((await challengeRes.json()).error || 'failed to get session challenge');
-  const { xdr } = await challengeRes.json();
-
-  const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
-    address: state.address,
-    networkPassphrase: Networks.TESTNET,
-  });
-
-  const sessionRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ signedXdr: signedTxXdr }),
-  });
-  if (!sessionRes.ok) throw new Error((await sessionRes.json()).error || 'failed to establish session');
-  const { token, expiresAt } = await sessionRes.json();
-  state.sessionToken = token;
-  state.sessionExpiresAt = expiresAt;
-  window.dispatchEvent(new CustomEvent('arbiter:session', { detail: { address: state.address, token } }));
-  log('Session established — you can answer questions as yourself, and only yourself.');
-  return token;
-  return ensureSharedSession({
-    address: state.address,
-    activeWallet: state.activeWallet,
-    sessionToken: state.sessionToken,
-    sessionExpiresAt: state.sessionExpiresAt,
-    onSession: ({ token, expiresAt }) => {
-      state.sessionToken = token;
-      state.sessionExpiresAt = expiresAt;
-    },
-    log,
-  });
-}
+const ensureSession = createWorkerSession(state, log);
 
 async function goOnline() {
   const token = await ensureSession();
@@ -677,8 +635,8 @@ async function goOnline() {
   es.addEventListener('connected', () => {
     clearDispatchGrace();
     state.online = true;
-    el.workerStatus.textContent = categories.length ? `online — ${categories.join(', ')}` : 'online — all topics';
-    el.btnToggle.textContent = 'Go offline';
+    el.workerStatus.textContent = categories.length ? t('online.statusCategories', { categories: categories.join(', ') }) : t('online.statusAll');
+    el.btnToggle.textContent = t('online.goOffline');
     log(`Connected to dispatch channel${categories.length ? ` for [${categories.join(', ')}]` : ''}`);
   });
 
@@ -726,12 +684,56 @@ function goOffline() {
     state.eventSource = null;
   }
   state.online = false;
-  el.workerStatus.textContent = 'offline';
-  el.btnToggle.textContent = 'Go online';
+  el.workerStatus.textContent = t('online.offline');
+  el.btnToggle.textContent = t('online.go');
   el.question.classList.add('hidden');
   stopCountdown();
   log('Disconnected from dispatch channel');
 }
+
+// #681: end the in-memory session without reloading. Stops every stream and
+// poll, forgets the session token and wallet, clears rendered personal data
+// and returns to the connect panel. A quick-start key stays in this browser
+// (removing it is a separate, destructive action).
+async function disconnectWallet() {
+  goOffline();
+  clearInterval(state.earningsHandle);
+  state.earningsHandle = null;
+  stopCategoryDemandPolling();
+  const wasQuickStart = state.activeWallet === state.localWallet && state.localWallet;
+  try {
+    if (!wasQuickStart && typeof state.activeWallet?.disconnect === 'function') {
+      await state.activeWallet.disconnect();
+    }
+  } catch {
+    // Not every wallet module supports disconnect; the local reset below is what matters.
+  }
+  Object.assign(state, {
+    activeWallet: null,
+    address: null,
+    currentQuestion: null,
+    sessionToken: null,
+    sessionExpiresAt: 0,
+    lastDraft: null,
+  });
+  el.workerAddress.textContent = '';
+  el.backupSecret.value = '';
+  for (const id of ['earnings-balance', 'earnings-owed', 'earnings-history', 'question-text']) {
+    const node = document.getElementById(id);
+    if (node) node.textContent = '';
+  }
+  document.querySelectorAll('main .panel').forEach((panel) => panel.classList.add('hidden'));
+  document.getElementById('panel-connect')?.classList.remove('hidden');
+  el.btnDisconnect?.classList.add('hidden');
+  setConnectButtonsBusy(false);
+  log(
+    wasQuickStart
+      ? 'Disconnected. Your quick-start key is still stored in this browser; clear this site\'s data to remove it.'
+      : 'Disconnected.',
+  );
+}
+
+el.btnDisconnect?.addEventListener('click', disconnectWallet);
 
 // --- Question / answer flow --------------------------------------------------
 
@@ -763,7 +765,7 @@ function startCountdown(totalMs) {
     const secs = Math.ceil((totalMs - elapsed) / 1000);
     if (el.timerAnnounce && secs !== lastAnnounced && secs >= 0 && (secs % 10 === 0 || secs <= 5)) {
       lastAnnounced = secs;
-      el.timerAnnounce.textContent = secs > 0 ? `${secs} seconds remaining` : 'Time is up';
+      el.timerAnnounce.textContent = secs > 0 ? t('timer.remaining', { seconds: formatSeconds(secs) }) : t('timer.timeUp');
     }
     if (remaining <= 0) {
       stopCountdown();
@@ -936,6 +938,18 @@ el.btnWithdraw.addEventListener('click', async () => {
     const { owedStroops } = await owedRes.json();
     if (BigInt(owedStroops) <= 0n) throw new Error('nothing accrued to withdraw yet');
 
+    // #682: for a payout to another address, check it can receive USDC and
+    // get an explicit confirmation before any signature prompt. Own-address
+    // withdrawals keep the one-click flow.
+    if (beneficiary && beneficiary !== state.address) {
+      await assertCanReceiveUsdc(beneficiary);
+      const confirmed = await confirmWithdraw({ amountStroops: owedStroops, beneficiary, memo: memoRaw });
+      if (!confirmed) {
+        log('Withdraw cancelled — nothing was signed.');
+        return;
+      }
+    }
+
     log('Building withdraw transaction…');
     const xdr = beneficiary
       ? await buildWithdrawToXdr(state.address, beneficiary, owedStroops, memo)
@@ -944,6 +958,7 @@ el.btnWithdraw.addEventListener('click', async () => {
       address: state.address,
       networkPassphrase: Networks.TESTNET,
     });
+    assertSignedBy(signedTxXdr, state.address, Networks.TESTNET); // #680
     const res = await fetch(`${BACKEND_URL}/sponsor/withdraw`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1017,6 +1032,7 @@ el.stakeForm.addEventListener('submit', async (evt) => {
       address: state.address,
       networkPassphrase: Networks.TESTNET,
     });
+    assertSignedBy(signedTxXdr, state.address, Networks.TESTNET); // #680
     const res = await fetch(`${BACKEND_URL}/sponsor/stake`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1231,19 +1247,32 @@ el.dndEnabled.checked = dndPrefs.enabled;
 el.dndStart.value = dndPrefs.start;
 el.dndEnd.value = dndPrefs.end;
 
+// #667: mark the time inputs invalid (and point them at the status line)
+// when the window is zero-length, so screen readers hear why Save failed.
+function syncDndValidity() {
+  const invalid = el.dndEnabled.checked && (el.dndStart.value || '00:00') === (el.dndEnd.value || '07:00');
+  for (const input of [el.dndStart, el.dndEnd]) {
+    input.setAttribute('aria-invalid', String(invalid));
+    if (invalid) input.setAttribute('aria-describedby', 'dnd-status');
+    else input.removeAttribute('aria-describedby');
+  }
+}
+el.btnDndSave.addEventListener('click', syncDndValidity);
+for (const input of [el.dndStart, el.dndEnd, el.dndEnabled]) input.addEventListener('change', syncDndValidity);
+
 el.btnDndSave.addEventListener('click', async () => {
   const start = el.dndStart.value || '00:00';
   const end = el.dndEnd.value || '07:00';
   if (el.dndEnabled.checked && start === end) {
     // inDndWindow() can never match a zero-length window.
-    el.dndStatus.textContent = 'Start and end times must be different.';
+    el.dndStatus.textContent = t('dnd.sameTimes');
     return;
   }
   dndPrefs.enabled = el.dndEnabled.checked;
   dndPrefs.start = start;
   dndPrefs.end = end;
   saveJson(DND_PREFS_KEY, dndPrefs);
-  el.dndStatus.textContent = 'Saved in this browser.';
+  el.dndStatus.textContent = t('dnd.savedLocal');
 
   if (!state.pushSubscription || !state.address) return;
   el.btnDndSave.disabled = true;
@@ -1255,60 +1284,22 @@ el.btnDndSave.addEventListener('click', async () => {
       body: JSON.stringify({ subscription: state.pushSubscription.toJSON(), categories: selectedCategories(), dnd: dndPayload(dndPrefs), token }),
     });
     if (!res.ok) throw new Error((await res.json()).error || `update failed: ${res.status}`);
-    el.dndStatus.textContent = 'Saved — push notifications respect this window.';
+    el.dndStatus.textContent = t('dnd.savedPush');
   } catch (err) {
-    el.dndStatus.textContent = `Saved locally, but the push subscription was not updated: ${err.message}`;
+    el.dndStatus.textContent = t('dnd.pushFailed', { error: err.message });
   } finally {
     el.btnDndSave.disabled = false;
   }
 });
 
-// --- Earnings activity heatmap (issue #67) -----------------------------------
-// GitHub-contributions style: one cell per day, columns are weeks. Needs
-// GET /workers/:address/activity?days=N returning
-// { days: [{ date: 'YYYY-MM-DD', answers, matched }] } from per-answer
-// timestamps — cumulative rep: counters can't produce it. Days the backend
-// doesn't list are rendered as zero, never interpolated.
-
-const ACTIVITY_WEEKS = 26;
-
-function isoDate(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function renderActivityHeatmap(days) {
-  const byDate = new Map(days.map((d) => [d.date, d]));
-  const max = Math.max(1, ...days.map((d) => d.answers || 0));
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - start.getDay() - (ACTIVITY_WEEKS - 1) * 7); // align to a Sunday
-
-  const cells = [];
-  const today = new Date();
-  for (const d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) {
-    const key = isoDate(d);
-    const entry = byDate.get(key);
-    const answers = entry ? entry.answers || 0 : 0;
-    const cell = document.createElement('div');
-    cell.className = 'activity-cell';
-    cell.dataset.level = answers === 0 ? '0' : String(Math.min(4, Math.ceil((answers / max) * 4)));
-    cell.title = `${key}: ${answers} answer${answers === 1 ? '' : 's'}${entry ? `, ${entry.matched || 0} matched` : ''}`;
-    cells.push(cell);
-  }
-  el.activityGrid.replaceChildren(...cells);
-  const total = days.reduce((sum, d) => sum + (d.answers || 0), 0);
-  el.activityStatus.textContent = `${total} answer${total === 1 ? '' : 's'} in the last ${ACTIVITY_WEEKS} weeks`;
-}
+// --- Earnings activity heatmap (issue #67, grid logic in activityHeatmap.js #626) ---
 
 async function refreshActivityHeatmap() {
   try {
-    const res = await fetch(`${BACKEND_URL}/workers/${state.address}/analytics?days=${ACTIVITY_WEEKS * 7}`);
+    const res = await fetch(`${BACKEND_URL}/workers/${state.address}/analytics?days=${ACTIVITY_WEEKS * 7 + 6}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const { daily } = await res.json();
-    const days = Array.isArray(daily)
-      ? daily.map((d) => ({ date: d.date, answers: d.answered || 0, matched: d.matched || 0 }))
-      : [];
-    renderActivityHeatmap(days);
+    const cells = buildActivityCells(normalizeAnalytics(await res.json()));
+    renderActivityHeatmap(el.activityGrid, el.activityStatus, cells);
   } catch {
     el.activityGrid.replaceChildren();
     el.activityStatus.textContent = 'Activity history is not available from this server yet.';
