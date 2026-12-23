@@ -60,6 +60,9 @@ async function maybeResumeFromRedirect() {
 function revealApiKey(apiKey) {
   el.revealInput.value = apiKey;
   el.reveal.classList.remove('hidden');
+  // #667: the key is shown once — move focus to it so it isn't missed.
+  el.revealInput.focus();
+  el.revealInput.select?.();
 }
 
 function showAccount(creditBalance) {

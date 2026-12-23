@@ -10,6 +10,14 @@ function getServer() {
   return server;
 }
 
+/** Fails fast with an operator-actionable message when the oracle contract id
+ * was not provided at build time. Without this, `new Contract('')` throws an
+ * obscure SDK error deep inside the stake/withdraw click handlers. */
+function requireContractId() {
+  if (!CONTRACT_ID) throw new Error('VITE_ORACLE_CONTRACT_ID is not configured');
+  return CONTRACT_ID;
+}
+
 /** Builds a Memo instance from the plain {type, value} shape callers pass
  * around (issue #22) — kept here rather than in anchor.js so anchor.js
  * doesn't need a hard dependency on the Stellar SDK just to shuttle a
@@ -46,7 +54,7 @@ export function buildMemo(memo) {
 async function buildUnsignedCallXdr(sourceAddress, method, args, memo) {
   const srv = getServer();
   const account = await srv.getAccount(sourceAddress);
-  const contract = new Contract(CONTRACT_ID);
+  const contract = new Contract(requireContractId());
   const builder = new TransactionBuilder(account, { fee: '100', networkPassphrase: NETWORK_PASSPHRASE }).addOperation(
     contract.call(method, ...args)
   );
@@ -166,9 +174,10 @@ export const LEDGER_CAPABILITIES = Object.freeze({
  */
 export async function getQuestionState(questionId) {
   const srv = getServer();
-  const contract = new Contract(CONTRACT_ID);
+  const contractId = requireContractId();
+  const contract = new Contract(contractId);
   const result = await srv.simulateTransaction(
-    new TransactionBuilder(await srv.getAccount(CONTRACT_ID), {
+    new TransactionBuilder(await srv.getAccount(contractId), {
       fee: '100',
       networkPassphrase: NETWORK_PASSPHRASE,
     })
@@ -216,7 +225,7 @@ export async function getQuestionState(questionId) {
  */
 export async function submitAnswerOnce(workerAddress, questionId, answer) {
   const srv = getServer();
-  const contract = new Contract(CONTRACT_ID);
+  const contract = new Contract(requireContractId());
   const tx = new TransactionBuilder(await srv.getAccount(workerAddress), {
     fee: '100',
     networkPassphrase: NETWORK_PASSPHRASE,

@@ -1,4 +1,5 @@
 import { Networks } from '@creit.tech/stellar-wallets-kit';
+import { assertSignedBy } from './signing.js';
 
 import { BACKEND_URL } from './config.js';
 
@@ -22,6 +23,7 @@ export async function ensureSession({
   onSession,
   log,
   role = 'workers',
+  checkWallet,
   provingMessage = 'Proving control of your address (one signature)…',
   establishedMessage = 'Session established — you can answer questions as yourself, and only yourself.',
 }) {
@@ -36,11 +38,15 @@ export async function ensureSession({
   if (!challengeRes.ok) throw new Error((await challengeRes.json()).error || 'failed to get session challenge');
   const { xdr } = await challengeRes.json();
 
+  checkWallet?.();
   const { signedTxXdr } = await activeWallet.signTransaction(xdr, {
     address,
     networkPassphrase: Networks.TESTNET,
   });
+  // #680: don't post an envelope signed by another account or for another network.
+  assertSignedBy(signedTxXdr, address, Networks.TESTNET);
 
+  checkWallet?.();
   const sessionRes = await fetch(`${BACKEND_URL}/${role}/${address}/session`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -51,4 +57,43 @@ export async function ensureSession({
   onSession({ token, expiresAt });
   log(establishedMessage);
   return token;
+}
+
+// Share a pending signature only within the current worker and wallet.
+export function createWorkerSession(state, log) {
+  let pending;
+  return function getSession() {
+    const { address, activeWallet, sessionToken, sessionExpiresAt } = state;
+    if (pending && pending.address === address && pending.activeWallet === activeWallet) {
+      return pending.promise;
+    }
+
+    const request = { address, activeWallet };
+    pending = request;
+    const checkWallet = () => {
+      if (pending !== request || state.address !== address || state.activeWallet !== activeWallet) {
+        throw new Error('Wallet changed during session setup');
+      }
+    };
+    request.promise = ensureSession({
+      address,
+      activeWallet,
+      sessionToken,
+      sessionExpiresAt,
+      log,
+      checkWallet,
+      onSession: ({ token, expiresAt }) => {
+        checkWallet();
+        state.sessionToken = token;
+        state.sessionExpiresAt = expiresAt;
+      },
+    }).then((token) => {
+      checkWallet();
+      window.dispatchEvent(new CustomEvent('arbiter:session', { detail: { address, token } }));
+      return token;
+    }).finally(() => {
+      if (pending === request) pending = undefined;
+    });
+    return request.promise;
+  };
 }

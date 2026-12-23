@@ -1,6 +1,9 @@
 import { truncateAddress, formatRatio } from './format.js';
+import { formatTimestamp } from './adminData.js';
 import { safeGet, safeSet, safeRemove } from './storage.js';
 import { snapshotViews } from './viewReset.js';
+import { parseLayout, sortViews, moveView, toggleHidden } from './adminLayout.js';
+import { renderMatchRatioChart } from './matchRatioChart.js';
 
 import { BACKEND_URL } from './config.js';
 import { ADMIN_TOKEN_KEY, createAdminClient } from './adminApi.js';
@@ -119,14 +122,14 @@ async function renderOverview() {
   const [fees, treasury, workers, payers] = await Promise.all([
     canFees ? fetchAdmin('/admin/fees') : null,
     canTreasury ? fetchAdmin('/admin/treasury') : null,
-    fetchAdmin('/admin/workers'),
-    fetchAdmin('/admin/payers'),
+    allWorkers(),
+    allPayers(),
   ]);
   document.getElementById('ov-fees').textContent = fees ? `${fees.totalFeeRevenue} USDC (${fees.resolvedCount})` : 'restricted';
   document.getElementById('ov-treasury-usdc').textContent = !treasury ? 'restricted' : treasury.configured ? `${treasury.usdcBalance}` : 'not configured';
   document.getElementById('ov-treasury-xlm').textContent = !treasury ? 'restricted' : treasury.configured ? `${treasury.xlmBalance}` : 'not configured';
-  document.getElementById('ov-workers').textContent = workers.workers.length;
-  document.getElementById('ov-payers').textContent = payers.payers.length;
+  document.getElementById('ov-workers').textContent = `${workers.items.length}${workers.truncated ? '+' : ''}`;
+  document.getElementById('ov-payers').textContent = `${payers.items.length}${payers.truncated ? '+' : ''}`;
 }
 
 // Pagination (issue #18): the backend's listTransactions({ limit, offset })
@@ -197,14 +200,14 @@ document.getElementById('btn-tx-load-more')?.addEventListener('click', loadMoreT
 
 async function renderWorkers() {
   const tbody = document.getElementById('workers-body');
-  const { workers } = await fetchAdmin('/admin/workers');
+  const { items: workers, truncated } = await allWorkers();
   if (workers.length === 0) {
     replaceRows(tbody, [emptyRow(6, 'No workers recorded yet.')]);
     return;
   }
   replaceRows(
     tbody,
-    workers.map((w) =>
+    [...(truncated ? [truncatedNote(6, workers.length)] : []), ...workers.map((w) =>
       row([
         td(truncateAddress(w.workerId), { title: w.workerId }),
         td(formatRatio(w.matchRatio)),
@@ -213,20 +216,20 @@ async function renderWorkers() {
         td(`${w.stake} USDC`),
         td(`${w.owed} USDC`),
       ]),
-    ),
+    )],
   );
 }
 
 async function renderPayers() {
   const tbody = document.getElementById('payers-body');
-  const { payers } = await fetchAdmin('/admin/payers');
+  const { items: payers, truncated } = await allPayers();
   if (payers.length === 0) {
     replaceRows(tbody, [emptyRow(5, 'No payers recorded yet.')]);
     return;
   }
   replaceRows(
     tbody,
-    payers.map((p) =>
+    [...(truncated ? [truncatedNote(5, payers.length)] : []), ...payers.map((p) =>
       row([
         td(truncateAddress(p.payerAddress), { title: p.payerAddress }),
         td(`${p.totalSpend} USDC`),
@@ -234,7 +237,7 @@ async function renderPayers() {
         td(p.settled),
         td(formatRatio(p.successRate)),
       ]),
-    ),
+    )],
   );
 }
 
@@ -337,59 +340,12 @@ function renderBlockchain() {
   panel.replaceChildren(note, backendLine);
 }
 
-// Inline-SVG histogram of established workers' match ratios (10 buckets of
-// 10%). Colors come only from CSS classes backed by the --chart-* custom
-// properties in style.css, so the chart follows the light/dark theme.
-function svgEl(tag, attrs) {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
-  return el;
-}
-
-function renderMatchRatioChart(container, ratios, flagBelow = 0.5) {
-  const buckets = new Array(10).fill(0);
-  ratios.forEach((r) => buckets[Math.min(9, Math.floor(r * 10))]++);
-  const max = Math.max(1, ...buckets);
-  const W = 400;
-  const H = 140;
-  const pad = { top: 10, bottom: 20, left: 24 };
-  const plotH = H - pad.top - pad.bottom;
-  const bw = (W - pad.left) / 10;
-
-  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Worker match-ratio distribution' });
-  svg.append(svgEl('line', { class: 'grid', x1: pad.left, x2: W, y1: pad.top + plotH, y2: pad.top + plotH }));
-  svg.append(svgEl('line', { class: 'grid', x1: pad.left, x2: W, y1: pad.top, y2: pad.top }));
-  const maxLabel = svgEl('text', { x: pad.left - 4, y: pad.top + 4, 'text-anchor': 'end' });
-  maxLabel.textContent = max;
-  svg.append(maxLabel);
-
-  buckets.forEach((count, i) => {
-    const h = (count / max) * plotH;
-    const x = pad.left + i * bw + 2;
-    const bar = svgEl('rect', {
-      class: (i + 1) / 10 <= flagBelow ? 'bar flag' : 'bar',
-      x,
-      y: pad.top + plotH - h,
-      width: bw - 4,
-      height: h,
-    });
-    const tip = svgEl('title', {});
-    tip.textContent = `${i * 10}–${(i + 1) * 10}%: ${count} worker(s)`;
-    bar.append(tip);
-    svg.append(bar);
-    if (i % 2 === 0) {
-      const label = svgEl('text', { x: x + (bw - 4) / 2, y: H - 6, 'text-anchor': 'middle' });
-      label.textContent = `${i * 10}%`;
-      svg.append(label);
-    }
-  });
-  container.replaceChildren(svg);
-}
-
 let fraudWorkersCache = null;
 
 async function renderFraud() {
-  fraudWorkersCache = (await fetchAdmin('/admin/workers')).workers;
+  const { items, truncated } = await allWorkers();
+  fraudWorkersCache = items;
+  if (truncated) console.warn(`Fraud review: evaluating the first ${items.length} workers only (page cap reached).`);
   renderFraudView();
 }
 
@@ -445,7 +401,7 @@ async function renderKyc() {
         td(truncateAddress(c.address), { title: c.address }),
         td(c.status || '—'),
         td(c.tier || '—'),
-        td(new Date(c.reportedAt).toLocaleString(), { className: 'muted small' }),
+        td(formatTimestamp(c.reportedAt), { className: 'muted small' }),
       ]),
     ),
   );
@@ -467,7 +423,7 @@ async function renderPayouts() {
         td(truncateAddress(p.address), { title: p.address }),
         td(`${p.amount || '—'} ${p.assetCode || ''}`),
         td(p.status || '—'),
-        td(new Date(p.reportedAt).toLocaleString(), { className: 'muted small' }),
+        td(formatTimestamp(p.reportedAt), { className: 'muted small' }),
       ]),
     ),
   );
@@ -547,12 +503,7 @@ async function loadRole() {
 // ---------------------------------------------------------------------
 
 function loadLayout() {
-  try {
-    const saved = JSON.parse(safeGet(LAYOUT_KEY));
-    return { order: saved?.order || [], hidden: saved?.hidden || [] };
-  } catch {
-    return { order: [], hidden: [] };
-  }
+  return parseLayout(safeGet(LAYOUT_KEY));
 }
 
 function saveLayout(layout) {
@@ -567,13 +518,9 @@ function applyLayout() {
   const { order, hidden } = loadLayout();
   document.querySelectorAll('.admin-nav-group').forEach((group) => {
     const links = [...group.querySelectorAll('.admin-nav-link[data-view]')];
-    const rank = (el) => {
-      const i = order.indexOf(el.dataset.view);
-      return i === -1 ? order.length + links.indexOf(el) : i;
-    };
-    links.sort((a, b) => rank(a) - rank(b));
+    const byView = new Map(links.map((el) => [el.dataset.view, el]));
     const anchor = group.querySelector('a.admin-nav-link');
-    links.forEach((el) => group.insertBefore(el, anchor));
+    sortViews([...byView.keys()], order).forEach((view) => group.insertBefore(byView.get(view), anchor));
   });
   navLinks().forEach((el) => {
     el.classList.toggle('hidden', !canView(el.dataset.view) || hidden.includes(el.dataset.view));
@@ -594,20 +541,18 @@ function renderCustomizePanel() {
     box.type = 'checkbox';
     box.checked = !layout.hidden.includes(view);
     box.addEventListener('change', () => {
-      layout.hidden = box.checked ? layout.hidden.filter((v) => v !== view) : [...layout.hidden, view];
-      saveLayout(layout);
+      saveLayout(toggleHidden(loadLayout(), view, box.checked));
       applyLayout();
     });
     label.append(box, ` ${el.textContent}`);
     const move = (dir) => {
       const current = navLinks().map((l) => l.dataset.view);
       const siblings = [...el.parentElement.querySelectorAll('.admin-nav-link[data-view]')].map((l) => l.dataset.view);
-      const i = siblings.indexOf(view);
-      const j = i + dir;
-      if (j < 0 || j >= siblings.length) return;
-      [siblings[i], siblings[j]] = [siblings[j], siblings[i]];
-      layout.order = [...siblings, ...current.filter((v) => !siblings.includes(v))];
-      saveLayout(layout);
+      const moved = moveView(siblings, view, dir);
+      if (moved.every((v, i) => v === siblings[i])) return;
+      const next = loadLayout();
+      next.order = [...moved, ...current.filter((v) => !moved.includes(v))];
+      saveLayout(next);
       applyLayout();
       renderCustomizePanel();
     };
@@ -668,13 +613,41 @@ async function selectView(name, moveFocus = false) {
 
   if (!loaded.has(name)) {
     loaded.add(name);
+    clearViewLoadError(name);
     try {
       await VIEWS[name]?.();
     } catch (err) {
-      if (err.message !== 'unauthorized') console.error(`failed to load ${name}:`, err);
       loaded.delete(name);
+      if (err.message === 'unauthorized') return;
+      console.error(`failed to load ${name}:`, err);
+      showViewLoadError(name);
     }
   }
+}
+
+// Without this, a failed fetch leaves the view's "Loading…" placeholder up
+// forever with nothing but a console line. The retry button re-runs the load
+// (the view is no longer in `loaded`, so it refetches).
+function clearViewLoadError(name) {
+  document.querySelector(`#view-${name} .view-load-error`)?.remove();
+}
+
+function showViewLoadError(name) {
+  const section = document.getElementById(`view-${name}`);
+  if (!section) return;
+  clearViewLoadError(name);
+  const p = document.createElement('p');
+  p.className = 'view-load-error muted small';
+  p.setAttribute('role', 'alert');
+  p.append("Couldn't load this view. ");
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.textContent = 'Retry';
+  retry.addEventListener('click', () => selectView(name));
+  p.append(retry);
+  const heading = section.querySelector('h2');
+  if (heading) heading.after(p);
+  else section.prepend(p);
 }
 
 // Tab semantics (#54) with a roving tabindex (#55): Tab enters the tablist
