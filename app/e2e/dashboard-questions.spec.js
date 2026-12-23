@@ -139,4 +139,34 @@ test.describe('buyer dashboard question list', () => {
     await expect(page.locator('#question-list')).toHaveText('No questions yet.');
     expect(pageErrors).toEqual([]);
   });
+
+  test('Arabic localizes the spend calendar and payer tour; precision toggle updates amounts', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('arbiter_locale', 'ar');
+    });
+    await stubBackend(page, QUESTIONS);
+    await page.goto('/dashboard.html');
+    await page.evaluate(() => localStorage.removeItem('arbiter_tour_payer_seen'));
+    await page.click('#btn-quick-start');
+
+    await expect(page.locator('.tour-tip strong')).toHaveText('لا حساب، بل عنوانك فقط');
+    await expect(page.locator('.tour-tip .tour-actions .secondary')).toHaveText('تخطَّ الجولة');
+    await expect(page.locator('#spend-calendar-heading')).toHaveText('الإنفاق حسب اليوم');
+    await expect(page.locator('#spend-calendar-grid')).toHaveAttribute('aria-label', 'تقويم الإنفاق اليومي');
+    await expect(page.locator('[data-usdc-precision-toggle]')).toHaveText('تبديل منازل USDC العشرية');
+    await expect(page.locator('#spend-calendar-total')).toContainText('٠٫٨٥ USDC');
+    await expect(page.locator('.spend-calendar-cell').first()).toHaveAttribute(
+      'title',
+      /٠٫٥٠ USDC/,
+    );
+
+    await page.locator('.tour-tip .tour-actions .secondary').click();
+    await page.locator('[data-usdc-precision-toggle]').click();
+    await expect(page.locator('#spend-calendar-total')).toContainText('٠٫٨٥٠٠٠٠٠ USDC');
+    await expect(page.locator('.spend-calendar-cell').first()).toHaveAttribute(
+      'title',
+      /٠٫٥٠٠٠٠٠٠ USDC/,
+    );
+    expect(pageErrors).toEqual([]);
+  });
 });

@@ -270,8 +270,8 @@ function showBackupPanel() {
   startTour('arbiter_tour_backup_seen', [
     {
       target: el.backup,
-      title: 'Back up your secret key now',
-      text: 'This key exists only in this browser. If you clear site data or switch devices without a copy, any staked or earned USDC is lost forever. Reveal it and store it in a password manager before staking.',
+      titleKey: 'tour.backup.title',
+      textKey: 'tour.backup.text',
     },
   ]);
 }
@@ -363,28 +363,28 @@ el.backupLockConfirm?.addEventListener('keydown', (e) => {
 startTour('arbiter_tour_worker_seen', [
   {
     target: el.connect,
-    title: 'Welcome to Arbiter',
-    text: 'You earn USDC by answering short questions. Connect a wallet you already have, or use Quick start to create one in this browser — no extension needed.',
+    titleKey: 'tour.worker.welcome.title',
+    textKey: 'tour.worker.welcome.text',
   },
   {
     target: null,
-    title: 'Quick start? Back up your key',
-    text: 'Quick start shows a backup panel next. That key is the only copy — skipping the backup risks losing all your funds. Connect-wallet users can skip this step.',
+    titleKey: 'tour.worker.backup.title',
+    textKey: 'tour.worker.backup.text',
   },
   {
     target: el.categoryPicker,
-    title: 'Pick categories, then go online',
-    text: 'Choose topics you can answer, then press "Go online". Staking USDC raises your tier and unlocks higher-value questions.',
+    titleKey: 'tour.worker.categories.title',
+    textKey: 'tour.worker.categories.text',
   },
   {
     target: el.timerBar,
-    title: 'Answer before the timer runs out',
-    text: 'Each question arrives with a countdown bar. Answer before it empties — late or missing answers are not paid.',
+    titleKey: 'tour.worker.timer.title',
+    textKey: 'tour.worker.timer.text',
   },
   {
     target: el.earnings,
-    title: 'Earnings',
-    text: 'Payouts accrue here. Withdraw any time to your wallet (or another payout address).',
+    titleKey: 'tour.worker.earnings.title',
+    textKey: 'tour.worker.earnings.text',
   },
 ]);
 

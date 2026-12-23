@@ -418,13 +418,13 @@ function renderSpendCalendar(questions, totalSpend) {
     cell.className = 'spend-calendar-cell';
     cell.style.setProperty('--spend-intensity', String(spendIntensity(amount, max)));
     cell.setAttribute('role', 'listitem');
-    cell.title = `${day}: ${amount.toFixed(2)} USDC`;
+    cell.title = t('dash.spendDay', { day, amount: formatUsdc(amount) });
     cell.setAttribute('aria-label', cell.title);
     cell.textContent = day.slice(8);
     el.spendCalendarGrid.append(cell);
   }
-  if (!entries.length) el.spendCalendarGrid.textContent = 'No dated question records are available yet.';
-  el.spendCalendarTotal.textContent = `${Number(totalSpend || 0).toFixed(2)} USDC total`;
+  if (!entries.length) el.spendCalendarGrid.textContent = t('dash.spendCalendarEmpty');
+  el.spendCalendarTotal.textContent = t('dash.spendTotal', { amount: formatUsdc(totalSpend) });
 }
 
 function renderQuestionItem(q) {
@@ -578,18 +578,18 @@ el.connect.addEventListener(
     startTour('arbiter_tour_payer_seen', [
       {
         target: null,
-        title: 'No account, just your address',
-        text: 'This dashboard is read-only. Everything shown is rebuilt from the backend\'s job records for the connected wallet address — nothing is saved, and no account is created.',
+        titleKey: 'tour.payer.address.title',
+        textKey: 'tour.payer.address.text',
       },
       {
         target: statsRow,
-        title: 'Your totals',
-        text: 'Total spend, number of questions asked, and the share that resolved successfully.',
+        titleKey: 'tour.payer.totals.title',
+        textKey: 'tour.payer.totals.text',
       },
       {
         target: el.questionList,
-        title: 'Status badges',
-        text: '"in progress": workers are still answering. "resolved": an answer was settled and paid. "refunded": no valid answer was reached, so your payment was returned.',
+        titleKey: 'tour.payer.status.title',
+        textKey: 'tour.payer.status.text',
       },
     ]),
   { once: true },
