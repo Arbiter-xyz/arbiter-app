@@ -1,4 +1,5 @@
 import { Networks } from '@creit.tech/stellar-wallets-kit';
+import { assertSignedBy } from './signing.js';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
 
@@ -42,6 +43,8 @@ export async function ensureSession({
     address,
     networkPassphrase: Networks.TESTNET,
   });
+  // #680: don't post an envelope signed by another account or for another network.
+  assertSignedBy(signedTxXdr, address, Networks.TESTNET);
 
   checkWallet?.();
   const sessionRes = await fetch(`${BACKEND_URL}/${role}/${address}/session`, {
