@@ -651,6 +651,19 @@ async function ensureSession() {
   });
 }
 
+// #729: #worker-status and #btn-toggle hold live state, so they must be
+// rendered from state rather than left to applyTranslations()' static
+// [data-i18n] defaults. Re-run on every state change and on locale change.
+function renderOnlineStatus() {
+  const categories = state.online ? selectedCategories() : [];
+  el.workerStatus.textContent = state.online
+    ? categories.length
+      ? t('online.statusCategories', { categories: categories.join(', ') })
+      : t('online.statusAll')
+    : t('online.offline');
+  el.btnToggle.textContent = t(state.online ? 'online.goOffline' : 'online.go');
+}
+
 async function goOnline() {
   const token = await ensureSession();
   const categories = selectedCategories();
@@ -663,8 +676,7 @@ async function goOnline() {
   es.addEventListener('connected', () => {
     clearDispatchGrace();
     state.online = true;
-    el.workerStatus.textContent = categories.length ? t('online.statusCategories', { categories: categories.join(', ') }) : t('online.statusAll');
-    el.btnToggle.textContent = t('online.goOffline');
+    renderOnlineStatus();
     log(`Connected to dispatch channel${categories.length ? ` for [${categories.join(', ')}]` : ''}`);
   });
 
@@ -712,8 +724,7 @@ function goOffline() {
     state.eventSource = null;
   }
   state.online = false;
-  el.workerStatus.textContent = t('online.offline');
-  el.btnToggle.textContent = t('online.go');
+  renderOnlineStatus();
   el.question.classList.add('hidden');
   stopCountdown();
   log('Disconnected from dispatch channel');
@@ -838,10 +849,15 @@ el.btnRestoreDraft.addEventListener('click', () => {
 
 const PRACTICE_QUESTION = 'Practice: Is the sky blue on a clear day? (yes / no)';
 
+// #729: #practice-status is state-driven, so re-render it on locale change too.
+function renderPracticeStatus() {
+  el.practiceStatus.textContent = t(state.practice ? 'practice.on' : 'practice.off');
+}
+
 function setPracticeMode(on) {
   state.practice = on;
   el.btnPracticeToggle.setAttribute('aria-pressed', String(on));
-  el.practiceStatus.textContent = t(on ? 'practice.on' : 'practice.off');
+  renderPracticeStatus();
   if (on) {
     onQuestionReceived({ questionId: 'practice', question: PRACTICE_QUESTION, expiresInMs: 60_000 });
     state.currentQuestion.practice = true;
@@ -853,6 +869,13 @@ function setPracticeMode(on) {
 }
 
 el.btnPracticeToggle.addEventListener('click', () => setPracticeMode(!state.practice));
+
+// #729: re-render stateful text after a language switch instead of letting
+// applyTranslations() reset it to the markup default.
+onLocaleChange(() => {
+  renderOnlineStatus();
+  renderPracticeStatus();
+});
 
 el.answerForm.addEventListener('submit', async (evt) => {
   evt.preventDefault();

@@ -174,8 +174,18 @@ async function switchIdentity(address, wallet = null) {
   }
   log(`Connected ${address}`);
   setSupportWallet(address);
-  // #673: never show the previous wallet's questions, spend or countdowns
-  // under the new address while its snapshot loads (or if signing fails).
+  // #673/#730: never show the previous wallet's questions, spend, calendar or
+  // countdowns under the new address while its snapshot loads (or if signing
+  // fails).
+  resetDashboardView();
+  startLiveUpdates(); // fetches the initial snapshot
+  setConnectButtonsBusy(false);
+}
+
+// #730: single place that wipes every per-wallet figure from the dashboard so
+// nothing from the previous identity can linger (including the spend calendar
+// and its total, whose ids don't match the `stat-` prefix).
+function resetDashboardView() {
   clearCountdowns();
   state.lastData = null;
   state.items.clear();
@@ -185,8 +195,8 @@ async function switchIdentity(address, wallet = null) {
   loading.textContent = t('dash.loading');
   el.questionList.replaceChildren(loading);
   for (const stat of document.querySelectorAll('#panel-dashboard [id^="stat-"]')) stat.textContent = '—';
-  startLiveUpdates(); // fetches the initial snapshot
-  setConnectButtonsBusy(false);
+  if (el.spendCalendarGrid) el.spendCalendarGrid.replaceChildren();
+  if (el.spendCalendarTotal) el.spendCalendarTotal.textContent = '—';
 }
 
 el.accountSelect?.addEventListener('change', () => switchIdentity(el.accountSelect.value));
@@ -230,13 +240,7 @@ function startLiveUpdates() {
 // Before the first snapshot: placeholders for the stats, a loading message in
 // the list, and aria-busy so screen readers don't announce a fake empty state.
 function showLoadingState() {
-  el.statSpend.textContent = '—';
-  el.statCount.textContent = '—';
-  el.statSuccess.textContent = '—';
-  if (el.spendCalendarGrid && el.spendCalendarTotal) {
-    el.spendCalendarGrid.replaceChildren();
-    el.spendCalendarTotal.textContent = '';
-  }
+  resetDashboardView();
   showListMessage(t('dash.loading'), { busy: true });
 }
 
@@ -295,6 +299,8 @@ async function disconnectWallet() {
   el.payerAddress.textContent = '';
   el.questionList.replaceChildren();
   for (const stat of document.querySelectorAll('#panel-dashboard [id^="stat-"]')) stat.textContent = '—';
+  if (el.spendCalendarGrid) el.spendCalendarGrid.replaceChildren();
+  if (el.spendCalendarTotal) el.spendCalendarTotal.textContent = '—';
   el.dashboard.classList.add('hidden');
   el.accountSwitcher?.classList.add('hidden');
   el.btnDisconnect?.classList.add('hidden');
@@ -342,6 +348,10 @@ function render(data) {
   el.statSuccess.textContent = data.successRate === null ? '—' : formatNumber(data.successRate, { style: 'percent' });
   if (el.spendCalendarGrid && el.spendCalendarTotal) {
     renderSpendCalendar(data.questions || [], data.totalSpend);
+  } else {
+    // #730: without a calendar to render into, don't leave a stale total.
+    if (el.spendCalendarGrid) el.spendCalendarGrid.replaceChildren();
+    if (el.spendCalendarTotal) el.spendCalendarTotal.textContent = '—';
   }
   renderQuestionList();
 }
