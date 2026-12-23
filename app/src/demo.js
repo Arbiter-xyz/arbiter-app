@@ -10,12 +10,14 @@ import { fetchAllPages } from './adminPages.js';
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
 const TOKEN_KEY = 'arbiter-admin-token';
 const POLL_MS = 2_000;
+const MAX_BACKOFF_MS = 30_000;
 const MAX_EVENTS = 200;
 
 const txSeen = new Map(); // questionId -> status
 const workerAnswers = new Map(); // workerId -> totalAnswers
 let primed = false;
 let timer = null;
+let backoffMs = POLL_MS;
 
 function short(id) {
   const s = String(id ?? '—');
@@ -65,12 +67,21 @@ function diffTransactions(transactions) {
 }
 
 function diffWorkers(workers) {
+  // #273: a backend restart resets worker state, so a worker we already saw
+  // can reappear with a lower totalAnswers (or the same id after a cold
+  // start). Treat that as a reset rather than a brand-new "Worker online"
+  // event, and only announce genuinely unseen workers.
   for (const w of workers) {
     const prev = workerAnswers.get(w.workerId);
     workerAnswers.set(w.workerId, w.totalAnswers);
     if (!primed) continue;
-    if (prev === undefined) pushEvent('answer', 'Worker online', short(w.workerId));
-    else if (w.totalAnswers > prev) {
+    if (prev === undefined) {
+      pushEvent('answer', 'Worker online', short(w.workerId));
+    } else if (w.totalAnswers < prev) {
+      // Backend state reset (e.g. restart): don't report a negative delta or
+      // a false "online" event; just resync the baseline.
+      continue;
+    } else if (w.totalAnswers > prev) {
       pushEvent('answer', 'Answered', `${short(w.workerId)} (+${w.totalAnswers - prev}, ${w.totalAnswers} total)`);
     }
   }
@@ -90,9 +101,15 @@ async function poll() {
       pushEvent('dispatch', 'Connected', `${transactions.length} existing transactions, ${workers.length} workers — watching for new activity`);
     }
     status.textContent = `Live · ${workers.length} workers · polled ${new Date().toLocaleTimeString()}`;
+    backoffMs = POLL_MS;
   } catch (err) {
     if (err.message === 'unauthorized') return;
-    status.textContent = `Can't reach backend: ${err.message}`;
+    // #274: back off exponentially while the backend is unreachable so a
+    // prolonged outage doesn't hammer it at a fixed POLL_MS; reset on success.
+    status.textContent = `Can't reach backend: ${err.message} — retrying in ${Math.round(backoffMs / 1000)}s`;
+    timer = setTimeout(poll, backoffMs);
+    backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
+    return;
   }
   timer = setTimeout(poll, POLL_MS);
 }
@@ -107,6 +124,7 @@ function showLogin(message = '') {
 function start() {
   document.getElementById('panel-login').classList.add('hidden');
   document.getElementById('demo-shell').classList.remove('hidden');
+  backoffMs = POLL_MS;
   poll();
 }
 
