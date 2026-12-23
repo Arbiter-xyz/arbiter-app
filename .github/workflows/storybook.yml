@@ -1,0 +1,42 @@
+name: Storybook
+
+# Separate from ci.yml so the main job time doesn't grow. Builds every story
+# on PRs that touch app code or the Storybook config; a story that imports a
+# module which no longer exists (e.g. notificationBell.stories.js) fails here.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "app/src/**"
+      - "app/.storybook/**"
+
+permissions:
+  contents: read
+
+jobs:
+  build-storybook:
+    name: Build Storybook (all stories)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      STORYBOOK_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      # npm install rather than npm ci, matching ci.yml (npm ci fails on the
+      # wallet-kit lockfile entries on the Linux runner).
+      - run: npm install --no-audit --no-fund
+        working-directory: app
+      - name: Build Storybook
+        run: npm run build-storybook
+        working-directory: app
+      - name: Upload Storybook build
+        uses: actions/upload-artifact@v4
+        with:
+          name: storybook-static
+          path: app/storybook-static/
+          retention-days: 7

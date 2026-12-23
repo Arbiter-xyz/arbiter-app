@@ -1,12 +1,12 @@
 import { Networks } from '@creit.tech/stellar-wallets-kit';
-import { openSecureLocalWallet } from './localWallet.js';
+import { openSecureLocalWallet, lockedExportMessage } from './localWallet.js';
 import { createWalletKit, wireConnectButtons } from './wallet.js';
 import { consumeReferralCode } from './referral.js';
-import { initI18n, t } from './i18n.js';
+import { initI18n, t, onLocaleChange } from './i18n.js';
 import { initA11y } from './a11y.js';
 import { StrKey } from '@stellar/stellar-sdk';
 import { buildStakeXdr, buildWithdrawXdr, buildWithdrawToXdr } from './contractCalls.js';
-import { stroopsFromUsdcInput } from './units.js';
+import { stroopsFromUsdcInput, usdcFromStroops } from './units.js';
 import { initBankWithdraw } from './anchor.js';
 import { dndPayload, inDndWindow } from './dnd.js';
 import { initPwa } from './pwa.js';
@@ -19,6 +19,7 @@ import { enrollBiometricUnlock, authorizeSecretReveal } from './biometricUnlock.
 import { ensureSession as ensureSharedSession } from './session.js';
 import { initErrorReporting } from './errorReporting.js';
 import { initSessionReplay } from './sessionReplay.js';
+import { assertSignedBy } from './signing.js';
 
 // Client-side telemetry (issues #106/#107). Both are no-ops unless the
 // matching env var is set at build time, and both scrub/mask sensitive
@@ -103,6 +104,16 @@ const el = {
   recoveryThreshold: document.getElementById('recovery-threshold'),
   recoveryShareCount: document.getElementById('recovery-share-count'),
   recoveryInput: document.getElementById('recovery-input'),
+  // #683 lock confirmation, #681 disconnect
+  btnBackupLock: document.getElementById('btn-backup-lock'),
+  backupLockHint: document.getElementById('backup-lock-hint'),
+  backupLockConfirm: document.getElementById('backup-lock-confirm'),
+  btnBackupLockCancel: document.getElementById('btn-backup-lock-cancel'),
+  btnDisconnect: document.getElementById('btn-disconnect'),
+  withdrawConfirm: document.getElementById('withdraw-confirm'),
+  withdrawConfirmText: document.getElementById('withdraw-confirm-text'),
+  btnWithdrawConfirm: document.getElementById('btn-withdraw-confirm'),
+  btnWithdrawCancel: document.getElementById('btn-withdraw-cancel'),
 };
 
 initI18n();
@@ -341,6 +352,8 @@ el.btnQuickStart.addEventListener('click', async () => {
     showBackupPanel();
     log('Using a local, browser-held quick-start wallet (non-custodial — the key never leaves this browser).');
     if (localWallet.state === 'pending-backup') showBackupPanel();
+    // #260: remind users on every load that the fallback lock is weaker.
+    if (localWallet.state === 'locked-fallback') log(lockedExportMessage('locked-fallback'));
     await activateWallet(localWallet, address);
     setSupportWallet(address);
   } catch (err) {
@@ -374,6 +387,7 @@ el.btnRevealSecret.addEventListener('click', async () => {
       return;
     }
     el.backupSecret.value = (await state.localWallet?.exportSecret()) || '';
+    if (el.backupSecret.value) markBackupSeen();
   }
   el.backupSecret.type = revealed ? 'text' : 'password';
   el.btnRevealSecret.textContent = t(revealed ? 'backup.hide' : 'backup.reveal');
@@ -385,10 +399,10 @@ el.btnRevealSecret.addEventListener('click', async () => {
 // payload — can read the secret again, only request signatures.
 el.btnBackupDone.addEventListener('click', async () => {
   if (!state.localWallet) return;
-  await state.localWallet.lockExport();
+  const lockState = await state.localWallet.lockExport();
   el.backupSecret.value = '';
   el.backup.classList.add('hidden');
-  log('Backup confirmed — the quick-start key is now locked in this browser and can no longer be exported.');
+  log(lockedExportMessage(lockState));
 });
 
 el.btnCopySecret.addEventListener('click', async () => {
@@ -402,9 +416,38 @@ el.btnCopySecret.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(secret);
     el.backupCopyStatus.textContent = t('backup.copied');
+    markBackupSeen();
   } catch (err) {
     el.backupCopyStatus.textContent = t('backup.copyFailed', { error: err.message });
   }
+});
+
+// #683: locking is a one-way door on user funds. The lock button stays
+// disabled until the secret was revealed or copied in this session, and
+// clicking it only opens a confirm step; btn-backup-done (above) is the
+// explicit "Yes, lock export" inside that step. Cancel leaves the key
+// exportable.
+function markBackupSeen() {
+  if (!el.btnBackupLock) return;
+  el.btnBackupLock.disabled = false;
+  el.backupLockHint?.classList.add('hidden');
+}
+
+function closeBackupLockConfirm() {
+  el.backupLockConfirm?.classList.add('hidden');
+  el.btnBackupLock?.classList.remove('hidden');
+  el.btnBackupLock?.focus();
+}
+
+el.btnBackupLock?.addEventListener('click', () => {
+  if (el.btnBackupLock.disabled) return;
+  el.btnBackupLock.classList.add('hidden');
+  el.backupLockConfirm.classList.remove('hidden');
+  el.btnBackupLockCancel.focus(); // safe default
+});
+el.btnBackupLockCancel?.addEventListener('click', closeBackupLockConfirm);
+el.backupLockConfirm?.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeBackupLockConfirm();
 });
 
 // --- Social recovery (client-side Shamir split, no backend involvement) ---
@@ -525,6 +568,7 @@ async function activateWallet(wallet, address) {
   state.address = address;
   log(`Connected wallet ${address}`);
   el.workerAddress.textContent = address;
+  el.btnDisconnect?.classList.remove('hidden');
   await routeAfterConnect();
   setConnectButtonsBusy(false);
 }
@@ -539,13 +583,55 @@ async function hasUsdcTrustline(address) {
   );
 }
 
+// #682: fail closed. A missing account, a missing trustline and a Horizon
+// outage all stop the withdraw before signing, each with its own message.
+async function assertCanReceiveUsdc(address) {
+  let res;
+  try {
+    res = await fetch(`${HORIZON_URL}/accounts/${address}`);
+  } catch (err) {
+    throw new Error(`couldn't check the payout address (Horizon unreachable: ${err.message}) — try again later`);
+  }
+  if (res.status === 404) {
+    throw new Error('payout address does not exist on the network yet — fund it and add a USDC trustline first');
+  }
+  if (!res.ok) throw new Error(`couldn't check the payout address (Horizon returned ${res.status}) — try again later`);
+  const account = await res.json();
+  const ok = (account.balances || []).some(
+    (b) => b.asset_code === USDC_ASSET_CODE && b.asset_issuer === USDC_ASSET_ISSUER
+  );
+  if (!ok) throw new Error('payout address has no USDC trustline for this issuer — add one before withdrawing to it');
+}
+
+// #682: inline confirm step showing the exact amount, full address and memo.
+function confirmWithdraw({ amountStroops, beneficiary, memo }) {
+  if (!el.withdrawConfirm) return Promise.resolve(false);
+  el.withdrawConfirmText.textContent =
+    `Send ${usdcFromStroops(amountStroops)} USDC to ${beneficiary} with memo: ${memo || 'none'}?`;
+  el.withdrawConfirm.classList.remove('hidden');
+  el.btnWithdrawCancel.focus();
+  return new Promise((resolve) => {
+    const done = (value) => {
+      el.withdrawConfirm.classList.add('hidden');
+      el.btnWithdrawConfirm.removeEventListener('click', onYes);
+      el.btnWithdrawCancel.removeEventListener('click', onNo);
+      resolve(value);
+    };
+    const onYes = () => done(true);
+    const onNo = () => done(false);
+    el.btnWithdrawConfirm.addEventListener('click', onYes);
+    el.btnWithdrawCancel.addEventListener('click', onNo);
+  });
+}
+
 async function routeAfterConnect() {
   try {
     const ready = await hasUsdcTrustline(state.address);
     showPanel(ready ? 'online' : 'onboard');
     if (ready) {
       refreshEarnings();
-      setInterval(refreshEarnings, 20_000);
+      clearInterval(state.earningsHandle);
+      state.earningsHandle = setInterval(refreshEarnings, 20_000);
       startCategoryDemandPolling();
     }
   } catch (err) {
@@ -622,36 +708,7 @@ el.btnToggle.addEventListener('click', async () => {
  * expires. This exists because the backend now REQUIRES it for any
  * real-address workerId — see workerAuth.js. */
 async function ensureSession() {
-  if (state.sessionToken && Date.now() < state.sessionExpiresAt - 60_000) {
-    window.dispatchEvent(
-      new CustomEvent('arbiter:session', { detail: { address: state.address, token: state.sessionToken } }),
-    );
-    return state.sessionToken;
-  }
-
-  log('Proving control of your address (one signature)…');
-  const challengeRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session/challenge`, { method: 'POST' });
-  if (!challengeRes.ok) throw new Error((await challengeRes.json()).error || 'failed to get session challenge');
-  const { xdr } = await challengeRes.json();
-
-  const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
-    address: state.address,
-    networkPassphrase: Networks.TESTNET,
-  });
-
-  const sessionRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ signedXdr: signedTxXdr }),
-  });
-  if (!sessionRes.ok) throw new Error((await sessionRes.json()).error || 'failed to establish session');
-  const { token, expiresAt } = await sessionRes.json();
-  state.sessionToken = token;
-  state.sessionExpiresAt = expiresAt;
-  window.dispatchEvent(new CustomEvent('arbiter:session', { detail: { address: state.address, token } }));
-  log('Session established — you can answer questions as yourself, and only yourself.');
-  return token;
-  return ensureSharedSession({
+  const token = await ensureSharedSession({
     address: state.address,
     activeWallet: state.activeWallet,
     sessionToken: state.sessionToken,
@@ -662,6 +719,8 @@ async function ensureSession() {
     },
     log,
   });
+  window.dispatchEvent(new CustomEvent('arbiter:session', { detail: { address: state.address, token } }));
+  return token;
 }
 
 async function goOnline() {
@@ -676,8 +735,8 @@ async function goOnline() {
   es.addEventListener('connected', () => {
     clearDispatchGrace();
     state.online = true;
-    el.workerStatus.textContent = categories.length ? `online — ${categories.join(', ')}` : 'online — all topics';
-    el.btnToggle.textContent = 'Go offline';
+    el.workerStatus.textContent = categories.length ? t('online.statusCategories', { categories: categories.join(', ') }) : t('online.statusAll');
+    el.btnToggle.textContent = t('online.goOffline');
     log(`Connected to dispatch channel${categories.length ? ` for [${categories.join(', ')}]` : ''}`);
   });
 
@@ -725,12 +784,56 @@ function goOffline() {
     state.eventSource = null;
   }
   state.online = false;
-  el.workerStatus.textContent = 'offline';
-  el.btnToggle.textContent = 'Go online';
+  el.workerStatus.textContent = t('online.offline');
+  el.btnToggle.textContent = t('online.go');
   el.question.classList.add('hidden');
   stopCountdown();
   log('Disconnected from dispatch channel');
 }
+
+// #681: end the in-memory session without reloading. Stops every stream and
+// poll, forgets the session token and wallet, clears rendered personal data
+// and returns to the connect panel. A quick-start key stays in this browser
+// (removing it is a separate, destructive action).
+async function disconnectWallet() {
+  goOffline();
+  clearInterval(state.earningsHandle);
+  state.earningsHandle = null;
+  stopCategoryDemandPolling();
+  const wasQuickStart = state.activeWallet === state.localWallet && state.localWallet;
+  try {
+    if (!wasQuickStart && typeof state.activeWallet?.disconnect === 'function') {
+      await state.activeWallet.disconnect();
+    }
+  } catch {
+    // Not every wallet module supports disconnect; the local reset below is what matters.
+  }
+  Object.assign(state, {
+    activeWallet: null,
+    address: null,
+    currentQuestion: null,
+    sessionToken: null,
+    sessionExpiresAt: 0,
+    lastDraft: null,
+  });
+  el.workerAddress.textContent = '';
+  el.backupSecret.value = '';
+  for (const id of ['earnings-balance', 'earnings-owed', 'earnings-history', 'question-text']) {
+    const node = document.getElementById(id);
+    if (node) node.textContent = '';
+  }
+  document.querySelectorAll('main .panel').forEach((panel) => panel.classList.add('hidden'));
+  document.getElementById('panel-connect')?.classList.remove('hidden');
+  el.btnDisconnect?.classList.add('hidden');
+  setConnectButtonsBusy(false);
+  log(
+    wasQuickStart
+      ? 'Disconnected. Your quick-start key is still stored in this browser; clear this site\'s data to remove it.'
+      : 'Disconnected.',
+  );
+}
+
+el.btnDisconnect?.addEventListener('click', disconnectWallet);
 
 // --- Question / answer flow --------------------------------------------------
 
@@ -762,7 +865,7 @@ function startCountdown(totalMs) {
     const secs = Math.ceil((totalMs - elapsed) / 1000);
     if (el.timerAnnounce && secs !== lastAnnounced && secs >= 0 && (secs % 10 === 0 || secs <= 5)) {
       lastAnnounced = secs;
-      el.timerAnnounce.textContent = secs > 0 ? `${secs} seconds remaining` : 'Time is up';
+      el.timerAnnounce.textContent = secs > 0 ? t('timer.remaining', { seconds: formatSeconds(secs) }) : t('timer.timeUp');
     }
     if (remaining <= 0) {
       stopCountdown();
@@ -965,6 +1068,18 @@ el.btnWithdraw.addEventListener('click', async () => {
     const { owedStroops } = await owedRes.json();
     if (BigInt(owedStroops) <= 0n) throw new Error('nothing accrued to withdraw yet');
 
+    // #682: for a payout to another address, check it can receive USDC and
+    // get an explicit confirmation before any signature prompt. Own-address
+    // withdrawals keep the one-click flow.
+    if (beneficiary && beneficiary !== state.address) {
+      await assertCanReceiveUsdc(beneficiary);
+      const confirmed = await confirmWithdraw({ amountStroops: owedStroops, beneficiary, memo: memoRaw });
+      if (!confirmed) {
+        log('Withdraw cancelled — nothing was signed.');
+        return;
+      }
+    }
+
     log('Building withdraw transaction…');
     const xdr = beneficiary
       ? await buildWithdrawToXdr(state.address, beneficiary, owedStroops, memo)
@@ -973,6 +1088,7 @@ el.btnWithdraw.addEventListener('click', async () => {
       address: state.address,
       networkPassphrase: Networks.TESTNET,
     });
+    assertSignedBy(signedTxXdr, state.address, Networks.TESTNET); // #680
     const res = await fetch(`${BACKEND_URL}/sponsor/withdraw`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1046,6 +1162,7 @@ el.stakeForm.addEventListener('submit', async (evt) => {
       address: state.address,
       networkPassphrase: Networks.TESTNET,
     });
+    assertSignedBy(signedTxXdr, state.address, Networks.TESTNET); // #680
     const res = await fetch(`${BACKEND_URL}/sponsor/stake`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1260,19 +1377,32 @@ el.dndEnabled.checked = dndPrefs.enabled;
 el.dndStart.value = dndPrefs.start;
 el.dndEnd.value = dndPrefs.end;
 
+// #667: mark the time inputs invalid (and point them at the status line)
+// when the window is zero-length, so screen readers hear why Save failed.
+function syncDndValidity() {
+  const invalid = el.dndEnabled.checked && (el.dndStart.value || '00:00') === (el.dndEnd.value || '07:00');
+  for (const input of [el.dndStart, el.dndEnd]) {
+    input.setAttribute('aria-invalid', String(invalid));
+    if (invalid) input.setAttribute('aria-describedby', 'dnd-status');
+    else input.removeAttribute('aria-describedby');
+  }
+}
+el.btnDndSave.addEventListener('click', syncDndValidity);
+for (const input of [el.dndStart, el.dndEnd, el.dndEnabled]) input.addEventListener('change', syncDndValidity);
+
 el.btnDndSave.addEventListener('click', async () => {
   const start = el.dndStart.value || '00:00';
   const end = el.dndEnd.value || '07:00';
   if (el.dndEnabled.checked && start === end) {
     // inDndWindow() can never match a zero-length window.
-    el.dndStatus.textContent = 'Start and end times must be different.';
+    el.dndStatus.textContent = t('dnd.sameTimes');
     return;
   }
   dndPrefs.enabled = el.dndEnabled.checked;
   dndPrefs.start = start;
   dndPrefs.end = end;
   saveJson(DND_PREFS_KEY, dndPrefs);
-  el.dndStatus.textContent = 'Saved in this browser.';
+  el.dndStatus.textContent = t('dnd.savedLocal');
 
   if (!state.pushSubscription || !state.address) return;
   el.btnDndSave.disabled = true;
@@ -1284,9 +1414,9 @@ el.btnDndSave.addEventListener('click', async () => {
       body: JSON.stringify({ subscription: state.pushSubscription.toJSON(), categories: selectedCategories(), dnd: dndPayload(dndPrefs), token }),
     });
     if (!res.ok) throw new Error((await res.json()).error || `update failed: ${res.status}`);
-    el.dndStatus.textContent = 'Saved — push notifications respect this window.';
+    el.dndStatus.textContent = t('dnd.savedPush');
   } catch (err) {
-    el.dndStatus.textContent = `Saved locally, but the push subscription was not updated: ${err.message}`;
+    el.dndStatus.textContent = t('dnd.pushFailed', { error: err.message });
   } finally {
     el.btnDndSave.disabled = false;
   }
@@ -1302,36 +1432,46 @@ el.btnDndSave.addEventListener('click', async () => {
 const ACTIVITY_WEEKS = 26;
 
 function isoDate(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  // Match the backend's UTC day buckets (dayKey uses toISOString) (#592).
+  return d.toISOString().slice(0, 10);
 }
 
 function renderActivityHeatmap(days) {
   const byDate = new Map(days.map((d) => [d.date, d]));
   const max = Math.max(1, ...days.map((d) => d.answers || 0));
   const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - start.getDay() - (ACTIVITY_WEEKS - 1) * 7); // align to a Sunday
+  start.setUTCHours(0, 0, 0, 0);
+  start.setUTCDate(start.getUTCDate() - start.getUTCDay() - (ACTIVITY_WEEKS - 1) * 7); // align to a Sunday (UTC)
 
   const cells = [];
-  const today = new Date();
-  for (const d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) {
+  const todayKey = isoDate(new Date());
+  for (const d = new Date(start); isoDate(d) <= todayKey; d.setUTCDate(d.getUTCDate() + 1)) {
     const key = isoDate(d);
     const entry = byDate.get(key);
     const answers = entry ? entry.answers || 0 : 0;
     const cell = document.createElement('div');
     cell.className = 'activity-cell';
     cell.dataset.level = answers === 0 ? '0' : String(Math.min(4, Math.ceil((answers / max) * 4)));
-    cell.title = `${key}: ${answers} answer${answers === 1 ? '' : 's'}${entry ? `, ${entry.matched || 0} matched` : ''}`;
+    cell.title = entry
+      ? t('heatmap.cellMatched', { date: key, answers: t('heatmap.answers', { n: answers }), matched: entry.matched || 0 })
+      : t('heatmap.cell', { date: key, answers: t('heatmap.answers', { n: answers }) });
     cells.push(cell);
   }
   el.activityGrid.replaceChildren(...cells);
   const total = days.reduce((sum, d) => sum + (d.answers || 0), 0);
-  el.activityStatus.textContent = `${total} answer${total === 1 ? '' : 's'} in the last ${ACTIVITY_WEEKS} weeks`;
+  el.activityStatus.textContent = t('heatmap.total', { answers: t('heatmap.answers', { n: total }), weeks: ACTIVITY_WEEKS });
 }
+
+// #675: the DnD Save button is translated here (and on locale change).
+function translateDndSave() {
+  if (el.btnDndSave) el.btnDndSave.textContent = t('dnd.save');
+}
+translateDndSave();
+onLocaleChange(translateDndSave);
 
 async function refreshActivityHeatmap() {
   try {
-    const res = await fetch(`${BACKEND_URL}/workers/${state.address}/analytics?days=${ACTIVITY_WEEKS * 7}`);
+    const res = await fetch(`${BACKEND_URL}/workers/${state.address}/analytics?days=${ACTIVITY_WEEKS * 7 + 6}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const { daily } = await res.json();
     const days = Array.isArray(daily)

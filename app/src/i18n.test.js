@@ -1,4 +1,4 @@
-import { it as test } from 'vitest';
+import { it as test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   availableLocales,
