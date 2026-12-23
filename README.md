@@ -1,5 +1,5 @@
-# arbiter-app.............................
-
+# arbiter-app
+....................................
 Everything client-facing for **Arbiter**, a pay-per-question
 human-intelligence oracle settled on Stellar/Soroban: the worker console,
 the buyer dashboard, the marketing/landing page, and the headless demo
