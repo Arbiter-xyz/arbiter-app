@@ -1,6 +1,21 @@
-import { it as test } from 'vitest';
+import { it as test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { availableLocales, isRtl } from './i18n.js';
+import { availableLocales, isRtl, formatUsdc } from './i18n.js';
+
+test('USDC formatting follows the stored display precision', () => {
+  const storage = new Map();
+  vi.stubGlobal('localStorage', {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, String(value)),
+  });
+  try {
+    assert.match(formatUsdc(1.2345678), /1\.23/);
+    storage.set('arbiter:usdc-display-precision', '7');
+    assert.match(formatUsdc(1.2345678), /1\.2345678/);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 // Regression for issue #288: i18n.js's RTL set (ar, he, fa, ur) is
 // deliberately broader than the set of locales that ship a catalog

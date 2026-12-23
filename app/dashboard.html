@@ -42,7 +42,6 @@
         <div class="row">
           <div>
             <strong id="payer-address"></strong>
-            <div class="muted small" data-i18n="dash.connected">connected</div>
             <div class="muted small" id="live-status" role="status" aria-live="polite" data-i18n="dash.connected">connected</div>
           </div>
           <button id="btn-refresh" class="secondary" data-i18n="dash.refresh">Refresh</button>
@@ -55,7 +54,6 @@
             <button type="button" class="ghost" data-usdc-precision-toggle data-i18n="dash.precisionToggle">Toggle USDC decimals</button>
           </div>
           <div>
-            <div class="muted small" data-i18n="dash.count">Questions tracked</div>
             <div class="muted small" data-i18n="dash.tracked">Questions tracked</div>
             <strong id="stat-count">0</strong>
           </div>
@@ -72,9 +70,10 @@
           <code>refund_timeout()</code> to return your payment, even if Arbiter's backend goes down.
         </p>
 
-        <ul id="question-list" class="question-list" aria-live="polite" aria-relevant="additions text">
+        <ul id="question-list" class="question-list">
           <li class="muted small" id="question-list-empty" data-i18n="dash.empty">No questions yet.</li>
         </ul>
+        <p id="question-announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
       </section>
 
       <section class="panel">

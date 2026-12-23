@@ -622,36 +622,7 @@ el.btnToggle.addEventListener('click', async () => {
  * expires. This exists because the backend now REQUIRES it for any
  * real-address workerId — see workerAuth.js. */
 async function ensureSession() {
-  if (state.sessionToken && Date.now() < state.sessionExpiresAt - 60_000) {
-    window.dispatchEvent(
-      new CustomEvent('arbiter:session', { detail: { address: state.address, token: state.sessionToken } }),
-    );
-    return state.sessionToken;
-  }
-
-  log('Proving control of your address (one signature)…');
-  const challengeRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session/challenge`, { method: 'POST' });
-  if (!challengeRes.ok) throw new Error((await challengeRes.json()).error || 'failed to get session challenge');
-  const { xdr } = await challengeRes.json();
-
-  const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
-    address: state.address,
-    networkPassphrase: Networks.TESTNET,
-  });
-
-  const sessionRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ signedXdr: signedTxXdr }),
-  });
-  if (!sessionRes.ok) throw new Error((await sessionRes.json()).error || 'failed to establish session');
-  const { token, expiresAt } = await sessionRes.json();
-  state.sessionToken = token;
-  state.sessionExpiresAt = expiresAt;
-  window.dispatchEvent(new CustomEvent('arbiter:session', { detail: { address: state.address, token } }));
-  log('Session established — you can answer questions as yourself, and only yourself.');
-  return token;
-  return ensureSharedSession({
+  const token = await ensureSharedSession({
     address: state.address,
     activeWallet: state.activeWallet,
     sessionToken: state.sessionToken,
@@ -662,6 +633,8 @@ async function ensureSession() {
     },
     log,
   });
+  window.dispatchEvent(new CustomEvent('arbiter:session', { detail: { address: state.address, token } }));
+  return token;
 }
 
 async function goOnline() {
