@@ -43,8 +43,8 @@ const json = (body) => ({ status: 200, contentType: 'application/json', body: JS
 // Serves /payers/:address/session/challenge, /payers/:address/session and
 // /payers/:address/questions. The challenge is a real transaction XDR so the
 // local wallet can sign it; anything else is a 404 so nothing leaks through.
-async function stubBackend(page, questions) {
-  await page.route(BACKEND, (route) => {
+async function stubBackend(page, questions, { questionsGate = Promise.resolve() } = {}) {
+  await page.route(BACKEND, async (route) => {
     const { pathname } = new URL(route.request().url());
     const [, , address, resource, sub] = pathname.split('/');
     if (resource === 'session' && sub === 'challenge') {
@@ -62,6 +62,7 @@ async function stubBackend(page, questions) {
       return route.fulfill(json({ token: 'stub-token', expiresAt: Date.now() + 3_600_000 }));
     }
     if (resource === 'questions') {
+      await questionsGate;
       return route.fulfill(json({ totalSpend: 0.85, totalTracked: questions.length, successRate: 0.5, questions }));
     }
     return route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
@@ -167,6 +168,40 @@ test.describe('buyer dashboard question list', () => {
       'title',
       /٠٫٥٠٠٠٠٠٠ USDC/,
     );
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('payer tour waits for a successful snapshot and highlights visible targets', async ({ page }) => {
+    let releaseSnapshot;
+    const questionsGate = new Promise((resolve) => {
+      releaseSnapshot = resolve;
+    });
+    await stubBackend(page, QUESTIONS, { questionsGate });
+    await page.goto('/dashboard.html');
+    await page.evaluate(() => localStorage.removeItem('arbiter_tour_payer_seen'));
+
+    await page.locator('#panel-connect').click({ position: { x: 2, y: 2 } });
+    await expect(page.locator('.tour-tip')).toHaveCount(0);
+
+    await page.click('#btn-quick-start');
+    await expect(page.locator('#payer-address')).toHaveText(/^G[A-Z2-7]{55}$/);
+    await expect(page.locator('.tour-tip')).toHaveCount(0);
+
+    releaseSnapshot();
+    await expect(page.locator('.tour-tip strong')).toHaveText('No account, just your address');
+    await page.locator('.tour-tip button:not(.secondary)').click();
+    await expect(page.locator('#stat-spend').locator('xpath=..')).toHaveClass(/tour-highlight/);
+    await page.locator('.tour-tip button:not(.secondary)').click();
+    await expect(page.locator('#question-list')).toHaveClass(/tour-highlight/);
+
+    await page.locator('.tour-tip .secondary').click();
+    await expect(page.locator('.tour-tip')).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('arbiter_tour_payer_seen'))).toBe('1');
+
+    const refreshed = page.waitForResponse((response) => response.url().includes('/questions?'));
+    await page.click('#btn-refresh');
+    await refreshed;
+    await expect(page.locator('.tour-tip')).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });
 });

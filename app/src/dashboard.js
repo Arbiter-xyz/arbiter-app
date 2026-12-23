@@ -208,6 +208,31 @@ function translateAddWallet() {
 translateAddWallet();
 onLocaleChange(translateAddWallet);
 
+let payerTourStarted = false;
+const statsRow = el.statSpend.closest('.row, .stats') || el.statSpend.parentElement;
+
+function startPayerTour() {
+  if (payerTourStarted) return;
+  payerTourStarted = true;
+  startTour('arbiter_tour_payer_seen', [
+    {
+      target: null,
+      titleKey: 'tour.payer.address.title',
+      textKey: 'tour.payer.address.text',
+    },
+    {
+      target: statsRow,
+      titleKey: 'tour.payer.totals.title',
+      textKey: 'tour.payer.totals.text',
+    },
+    {
+      target: el.questionList,
+      titleKey: 'tour.payer.status.title',
+      textKey: 'tour.payer.status.text',
+    },
+  ]);
+}
+
 // Live updates (issue #6): polling via statusChannel.js, which re-fetches the
 // snapshot on an interval, on tab refocus, and on Refresh.
 function startLiveUpdates() {
@@ -222,6 +247,7 @@ function startLiveUpdates() {
     getToken: ensureSession,
     onSnapshot: (data) => {
       render(data);
+      startPayerTour();
       log(`Loaded ${t('dash.questions', { n: data.questions.length })} — ${formatNumber(data.totalTracked)} tracked in total.`);
     },
     onConnection: (connected) => {
@@ -577,33 +603,6 @@ function renderCancelControls(q, cancellableUntil = q.cancellableUntil ?? q.canc
 
   return wrap;
 }
-
-// --- First-visit walkthrough (issue #61) ----------------------------------
-// Payers expect a "login"; this page is not one. Explain the read-only,
-// address-keyed model and the status badges once, on first connect.
-const statsRow = el.statSpend.closest('.row, .stats') || el.statSpend.parentElement;
-el.connect.addEventListener(
-  'click',
-  () =>
-    startTour('arbiter_tour_payer_seen', [
-      {
-        target: null,
-        titleKey: 'tour.payer.address.title',
-        textKey: 'tour.payer.address.text',
-      },
-      {
-        target: statsRow,
-        titleKey: 'tour.payer.totals.title',
-        textKey: 'tour.payer.totals.text',
-      },
-      {
-        target: el.questionList,
-        titleKey: 'tour.payer.status.title',
-        textKey: 'tour.payer.status.text',
-      },
-    ]),
-  { once: true },
-);
 
 // --- Live support chat (issue #62) ----------------------------------------
 initSupportChat('payer');
