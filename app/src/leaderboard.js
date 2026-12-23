@@ -5,6 +5,9 @@ import { truncateAddress, formatRatio, workerProfileUrl } from './format.js';
 // variant is for on-chain/base-unit math. See the dx issue tracking the
 // three divergent formatUsdc implementations.
 import { formatUsdc } from './i18n.js';
+import { initA11yControls } from './a11yControls.js';
+
+initA11yControls(); // #685
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
 

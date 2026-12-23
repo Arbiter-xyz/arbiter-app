@@ -15,6 +15,6 @@ export const SENSITIVE_FIELD_IDS = [
   'apikey-reveal-input',
   // customer.js — where customers paste their ak_live_… API key (#457)
   'customer-key-input',
-  // customer.js — shows the webhook signing secret once after saving (#457)
-  'webhook-status',
+  // customer.js — readonly input showing the webhook signing secret (#457, #588)
+  'webhook-secret',
 ];

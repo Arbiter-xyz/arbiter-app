@@ -25,6 +25,7 @@ const CATALOGS = { en, ar };
 // i18n.test.js for a regression lock on this behavior.
 const RTL = new Set(['ar', 'he', 'fa', 'ur']);
 const STORAGE_KEY = 'arbiter_locale';
+const DISPLAY_PRECISION_KEY = 'arbiter:usdc-display-precision';
 
 function detectLocale() {
   try {
@@ -59,10 +60,10 @@ export function formatNumber(n, opts) {
 }
 
 /** USDC isn't an ISO-4217 code, so Intl's currency style can't be used;
- * format the amount with 2–7 fraction digits (Stellar's precision) and
- * place the code per the catalog's `usdc` pattern. */
+ * use the display-only precision preference and the catalog's `usdc` pattern. */
 export function formatUsdc(amount) {
-  const value = formatNumber(Number(amount) || 0, { minimumFractionDigits: 2, maximumFractionDigits: 7 });
+  const precision = localStorage.getItem(DISPLAY_PRECISION_KEY) === '7' ? 7 : 2;
+  const value = formatNumber(Number(amount) || 0, { minimumFractionDigits: precision, maximumFractionDigits: precision });
   return t('usdc', { amount: value });
 }
 
@@ -82,6 +83,14 @@ export function applyTranslations(root = document) {
       const [attr, key] = pair.split(':');
       node.setAttribute(attr.trim(), t(key.trim()));
     }
+  }
+  // #674/#675: copy with inline markup (<strong>, <code>). Only catalog
+  // strings are rendered this way, never user or backend data. Keys missing
+  // from the catalog leave the original markup in place.
+  for (const node of root.querySelectorAll('[data-i18n-html]')) {
+    const key = node.dataset.i18nHtml;
+    const msg = CATALOGS[locale]?.[key] ?? en[key];
+    if (typeof msg === 'string') node.innerHTML = msg;
   }
 }
 

@@ -1,8 +1,8 @@
 import { Networks } from '@creit.tech/stellar-wallets-kit';
-import { openSecureLocalWallet } from './localWallet.js';
+import { openSecureLocalWallet, lockedExportMessage } from './localWallet.js';
 import { createWalletKit, wireConnectButtons } from './wallet.js';
 import { consumeReferralCode } from './referral.js';
-import { initI18n, t } from './i18n.js';
+import { initI18n, t, onLocaleChange } from './i18n.js';
 import { initA11y } from './a11y.js';
 import { StrKey } from '@stellar/stellar-sdk';
 import { buildStakeXdr, buildWithdrawXdr, buildWithdrawToXdr } from './contractCalls.js';
@@ -341,6 +341,8 @@ el.btnQuickStart.addEventListener('click', async () => {
     showBackupPanel();
     log('Using a local, browser-held quick-start wallet (non-custodial — the key never leaves this browser).');
     if (localWallet.state === 'pending-backup') showBackupPanel();
+    // #260: remind users on every load that the fallback lock is weaker.
+    if (localWallet.state === 'locked-fallback') log(lockedExportMessage('locked-fallback'));
     await activateWallet(localWallet, address);
     setSupportWallet(address);
   } catch (err) {
@@ -385,10 +387,10 @@ el.btnRevealSecret.addEventListener('click', async () => {
 // payload — can read the secret again, only request signatures.
 el.btnBackupDone.addEventListener('click', async () => {
   if (!state.localWallet) return;
-  await state.localWallet.lockExport();
+  const lockState = await state.localWallet.lockExport();
   el.backupSecret.value = '';
   el.backup.classList.add('hidden');
-  log('Backup confirmed — the quick-start key is now locked in this browser and can no longer be exported.');
+  log(lockedExportMessage(lockState));
 });
 
 el.btnCopySecret.addEventListener('click', async () => {
@@ -622,36 +624,7 @@ el.btnToggle.addEventListener('click', async () => {
  * expires. This exists because the backend now REQUIRES it for any
  * real-address workerId — see workerAuth.js. */
 async function ensureSession() {
-  if (state.sessionToken && Date.now() < state.sessionExpiresAt - 60_000) {
-    window.dispatchEvent(
-      new CustomEvent('arbiter:session', { detail: { address: state.address, token: state.sessionToken } }),
-    );
-    return state.sessionToken;
-  }
-
-  log('Proving control of your address (one signature)…');
-  const challengeRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session/challenge`, { method: 'POST' });
-  if (!challengeRes.ok) throw new Error((await challengeRes.json()).error || 'failed to get session challenge');
-  const { xdr } = await challengeRes.json();
-
-  const { signedTxXdr } = await state.activeWallet.signTransaction(xdr, {
-    address: state.address,
-    networkPassphrase: Networks.TESTNET,
-  });
-
-  const sessionRes = await fetch(`${BACKEND_URL}/workers/${state.address}/session`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ signedXdr: signedTxXdr }),
-  });
-  if (!sessionRes.ok) throw new Error((await sessionRes.json()).error || 'failed to establish session');
-  const { token, expiresAt } = await sessionRes.json();
-  state.sessionToken = token;
-  state.sessionExpiresAt = expiresAt;
-  window.dispatchEvent(new CustomEvent('arbiter:session', { detail: { address: state.address, token } }));
-  log('Session established — you can answer questions as yourself, and only yourself.');
-  return token;
-  return ensureSharedSession({
+  const token = await ensureSharedSession({
     address: state.address,
     activeWallet: state.activeWallet,
     sessionToken: state.sessionToken,
@@ -662,6 +635,8 @@ async function ensureSession() {
     },
     log,
   });
+  window.dispatchEvent(new CustomEvent('arbiter:session', { detail: { address: state.address, token } }));
+  return token;
 }
 
 async function goOnline() {
@@ -676,8 +651,8 @@ async function goOnline() {
   es.addEventListener('connected', () => {
     clearDispatchGrace();
     state.online = true;
-    el.workerStatus.textContent = categories.length ? `online — ${categories.join(', ')}` : 'online — all topics';
-    el.btnToggle.textContent = 'Go offline';
+    el.workerStatus.textContent = categories.length ? t('online.statusCategories', { categories: categories.join(', ') }) : t('online.statusAll');
+    el.btnToggle.textContent = t('online.goOffline');
     log(`Connected to dispatch channel${categories.length ? ` for [${categories.join(', ')}]` : ''}`);
   });
 
@@ -725,8 +700,8 @@ function goOffline() {
     state.eventSource = null;
   }
   state.online = false;
-  el.workerStatus.textContent = 'offline';
-  el.btnToggle.textContent = 'Go online';
+  el.workerStatus.textContent = t('online.offline');
+  el.btnToggle.textContent = t('online.go');
   el.question.classList.add('hidden');
   stopCountdown();
   log('Disconnected from dispatch channel');
@@ -762,7 +737,7 @@ function startCountdown(totalMs) {
     const secs = Math.ceil((totalMs - elapsed) / 1000);
     if (el.timerAnnounce && secs !== lastAnnounced && secs >= 0 && (secs % 10 === 0 || secs <= 5)) {
       lastAnnounced = secs;
-      el.timerAnnounce.textContent = secs > 0 ? `${secs} seconds remaining` : 'Time is up';
+      el.timerAnnounce.textContent = secs > 0 ? t('timer.remaining', { seconds: formatSeconds(secs) }) : t('timer.timeUp');
     }
     if (remaining <= 0) {
       stopCountdown();
@@ -1265,14 +1240,14 @@ el.btnDndSave.addEventListener('click', async () => {
   const end = el.dndEnd.value || '07:00';
   if (el.dndEnabled.checked && start === end) {
     // inDndWindow() can never match a zero-length window.
-    el.dndStatus.textContent = 'Start and end times must be different.';
+    el.dndStatus.textContent = t('dnd.sameTimes');
     return;
   }
   dndPrefs.enabled = el.dndEnabled.checked;
   dndPrefs.start = start;
   dndPrefs.end = end;
   saveJson(DND_PREFS_KEY, dndPrefs);
-  el.dndStatus.textContent = 'Saved in this browser.';
+  el.dndStatus.textContent = t('dnd.savedLocal');
 
   if (!state.pushSubscription || !state.address) return;
   el.btnDndSave.disabled = true;
@@ -1284,9 +1259,9 @@ el.btnDndSave.addEventListener('click', async () => {
       body: JSON.stringify({ subscription: state.pushSubscription.toJSON(), categories: selectedCategories(), dnd: dndPayload(dndPrefs), token }),
     });
     if (!res.ok) throw new Error((await res.json()).error || `update failed: ${res.status}`);
-    el.dndStatus.textContent = 'Saved — push notifications respect this window.';
+    el.dndStatus.textContent = t('dnd.savedPush');
   } catch (err) {
-    el.dndStatus.textContent = `Saved locally, but the push subscription was not updated: ${err.message}`;
+    el.dndStatus.textContent = t('dnd.pushFailed', { error: err.message });
   } finally {
     el.btnDndSave.disabled = false;
   }
@@ -1302,36 +1277,46 @@ el.btnDndSave.addEventListener('click', async () => {
 const ACTIVITY_WEEKS = 26;
 
 function isoDate(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  // Match the backend's UTC day buckets (dayKey uses toISOString) (#592).
+  return d.toISOString().slice(0, 10);
 }
 
 function renderActivityHeatmap(days) {
   const byDate = new Map(days.map((d) => [d.date, d]));
   const max = Math.max(1, ...days.map((d) => d.answers || 0));
   const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - start.getDay() - (ACTIVITY_WEEKS - 1) * 7); // align to a Sunday
+  start.setUTCHours(0, 0, 0, 0);
+  start.setUTCDate(start.getUTCDate() - start.getUTCDay() - (ACTIVITY_WEEKS - 1) * 7); // align to a Sunday (UTC)
 
   const cells = [];
-  const today = new Date();
-  for (const d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) {
+  const todayKey = isoDate(new Date());
+  for (const d = new Date(start); isoDate(d) <= todayKey; d.setUTCDate(d.getUTCDate() + 1)) {
     const key = isoDate(d);
     const entry = byDate.get(key);
     const answers = entry ? entry.answers || 0 : 0;
     const cell = document.createElement('div');
     cell.className = 'activity-cell';
     cell.dataset.level = answers === 0 ? '0' : String(Math.min(4, Math.ceil((answers / max) * 4)));
-    cell.title = `${key}: ${answers} answer${answers === 1 ? '' : 's'}${entry ? `, ${entry.matched || 0} matched` : ''}`;
+    cell.title = entry
+      ? t('heatmap.cellMatched', { date: key, answers: t('heatmap.answers', { n: answers }), matched: entry.matched || 0 })
+      : t('heatmap.cell', { date: key, answers: t('heatmap.answers', { n: answers }) });
     cells.push(cell);
   }
   el.activityGrid.replaceChildren(...cells);
   const total = days.reduce((sum, d) => sum + (d.answers || 0), 0);
-  el.activityStatus.textContent = `${total} answer${total === 1 ? '' : 's'} in the last ${ACTIVITY_WEEKS} weeks`;
+  el.activityStatus.textContent = t('heatmap.total', { answers: t('heatmap.answers', { n: total }), weeks: ACTIVITY_WEEKS });
 }
+
+// #675: the DnD Save button is translated here (and on locale change).
+function translateDndSave() {
+  if (el.btnDndSave) el.btnDndSave.textContent = t('dnd.save');
+}
+translateDndSave();
+onLocaleChange(translateDndSave);
 
 async function refreshActivityHeatmap() {
   try {
-    const res = await fetch(`${BACKEND_URL}/workers/${state.address}/analytics?days=${ACTIVITY_WEEKS * 7}`);
+    const res = await fetch(`${BACKEND_URL}/workers/${state.address}/analytics?days=${ACTIVITY_WEEKS * 7 + 6}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const { daily } = await res.json();
     const days = Array.isArray(daily)
