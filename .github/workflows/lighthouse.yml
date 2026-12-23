@@ -36,7 +36,7 @@ jobs:
       # install a known-good Chrome and point LHCI at it explicitly, and run
       # Chrome with --no-sandbox (required in the containerized runner).
       - name: Install Chrome for Lighthouse
-        uses: browser-actions/setup-chrome@v1
+        uses: browser-actions/setup-chrome@v2
         with:
           chrome-version: stable
         id: setup-chrome
