@@ -6,7 +6,8 @@ import { initI18n, t, onLocaleChange } from './i18n.js';
 import { initA11y } from './a11y.js';
 import { StrKey } from '@stellar/stellar-sdk';
 import { buildStakeXdr, buildWithdrawXdr, buildWithdrawToXdr } from './contractCalls.js';
-import { stroopsFromUsdcInput, usdcFromStroops } from './units.js';
+import { stroopsFromUsdcInput } from './units.js';
+import { validateWithdrawTarget } from './withdrawMemo.js';
 import { initBankWithdraw } from './anchor.js';
 import { dndPayload, inDndWindow } from './dnd.js';
 import { initPwa } from './pwa.js';
@@ -914,32 +915,6 @@ function renderTrackRecord({ matched, total, matchRatio }) {
   el.trackRecordSummary.textContent = `${matched}/${total} answers matched consensus (${pct}%)`;
 }
 
-// --- Withdraw memo validation (issue #478) --------------------------------
-// The payout-address field invites exchange deposit addresses, and most
-// exchanges credit deposits by memo — a withdraw_to() without the required
-// memo can strand the whole accrued balance. The single optional memo input
-// accepts either shape Stellar allows on a classic transaction:
-//   - all-digit input → MEMO_ID (what an exchange's numeric deposit tag
-//     maps to on Stellar), validated to fit a u64;
-//   - anything else  → MEMO_TEXT, validated to fit the 28-byte limit.
-// Anything else is rejected here, before the transaction is built or signed.
-
-const U64_MAX = 18446744073709551615n;
-const TEXT_MEMO_MAX_BYTES = 28; // Stellar's memo.text byte limit
-
-function parseWithdrawMemo(raw) {
-  if (/^\d+$/.test(raw)) {
-    const id = BigInt(raw);
-    if (id > U64_MAX) throw new Error('memo id must fit in a u64 (0 – 18446744073709551615)');
-    return { type: 'id', value: id.toString() };
-  }
-  const bytes = new TextEncoder().encode(raw).length;
-  if (bytes > TEXT_MEMO_MAX_BYTES) {
-    throw new Error(`memo text must be ${TEXT_MEMO_MAX_BYTES} bytes or fewer (entered ${bytes})`);
-  }
-  return { type: 'text', value: raw };
-}
-
 el.btnWithdraw.addEventListener('click', async () => {
   el.btnWithdraw.disabled = true;
   try {
@@ -949,18 +924,14 @@ el.btnWithdraw.addEventListener('click', async () => {
     // key first. Exchange deposit addresses usually require the memo below
     // to credit the deposit — see the helper copy next to the input.
     const beneficiary = el.withdrawBeneficiaryInput.value.trim();
-    if (beneficiary && !StrKey.isValidEd25519PublicKey(beneficiary)) {
-      throw new Error('payout address is not a valid Stellar public key');
-    }
-
     // Optional memo (issue #478): validated up front, before any network
-    // call or signing. A memo without a payout address has no destination
-    // to attribute, so reject it rather than silently dropping it.
+    // call or signing (see withdrawMemo.js).
     const memoRaw = (el.withdrawMemoInput?.value || '').trim();
-    const memo = memoRaw ? parseWithdrawMemo(memoRaw) : undefined;
-    if (memo && !beneficiary) {
-      throw new Error('a withdraw memo needs a payout address — add one, or clear the memo');
-    }
+    const { memo } = validateWithdrawTarget({
+      beneficiary,
+      memoRaw,
+      isValidPublicKey: (s) => StrKey.isValidEd25519PublicKey(s),
+    });
 
     const owedRes = await fetch(`${BACKEND_URL}/workers/${state.address}/owed`);
     if (!owedRes.ok) throw new Error(`could not look up accrued balance: ${owedRes.status}`);
