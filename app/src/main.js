@@ -2,7 +2,7 @@ import { Networks } from '@creit.tech/stellar-wallets-kit';
 import { openSecureLocalWallet } from './localWallet.js';
 import { createWalletKit, wireConnectButtons } from './wallet.js';
 import { consumeReferralCode } from './referral.js';
-import { initI18n, t, formatSeconds } from './i18n.js';
+import { initI18n, t, onLocaleChange } from './i18n.js';
 import { initA11y } from './a11y.js';
 import { StrKey } from '@stellar/stellar-sdk';
 import { buildStakeXdr, buildWithdrawXdr, buildWithdrawToXdr } from './contractCalls.js';
@@ -1265,14 +1265,14 @@ el.btnDndSave.addEventListener('click', async () => {
   const end = el.dndEnd.value || '07:00';
   if (el.dndEnabled.checked && start === end) {
     // inDndWindow() can never match a zero-length window.
-    el.dndStatus.textContent = 'Start and end times must be different.';
+    el.dndStatus.textContent = t('dnd.sameTimes');
     return;
   }
   dndPrefs.enabled = el.dndEnabled.checked;
   dndPrefs.start = start;
   dndPrefs.end = end;
   saveJson(DND_PREFS_KEY, dndPrefs);
-  el.dndStatus.textContent = 'Saved in this browser.';
+  el.dndStatus.textContent = t('dnd.savedLocal');
 
   if (!state.pushSubscription || !state.address) return;
   el.btnDndSave.disabled = true;
@@ -1284,9 +1284,9 @@ el.btnDndSave.addEventListener('click', async () => {
       body: JSON.stringify({ subscription: state.pushSubscription.toJSON(), categories: selectedCategories(), dnd: dndPayload(dndPrefs), token }),
     });
     if (!res.ok) throw new Error((await res.json()).error || `update failed: ${res.status}`);
-    el.dndStatus.textContent = 'Saved — push notifications respect this window.';
+    el.dndStatus.textContent = t('dnd.savedPush');
   } catch (err) {
-    el.dndStatus.textContent = `Saved locally, but the push subscription was not updated: ${err.message}`;
+    el.dndStatus.textContent = t('dnd.pushFailed', { error: err.message });
   } finally {
     el.btnDndSave.disabled = false;
   }
@@ -1322,13 +1322,22 @@ function renderActivityHeatmap(days) {
     const cell = document.createElement('div');
     cell.className = 'activity-cell';
     cell.dataset.level = answers === 0 ? '0' : String(Math.min(4, Math.ceil((answers / max) * 4)));
-    cell.title = `${key}: ${answers} answer${answers === 1 ? '' : 's'}${entry ? `, ${entry.matched || 0} matched` : ''}`;
+    cell.title = entry
+      ? t('heatmap.cellMatched', { date: key, answers: t('heatmap.answers', { n: answers }), matched: entry.matched || 0 })
+      : t('heatmap.cell', { date: key, answers: t('heatmap.answers', { n: answers }) });
     cells.push(cell);
   }
   el.activityGrid.replaceChildren(...cells);
   const total = days.reduce((sum, d) => sum + (d.answers || 0), 0);
-  el.activityStatus.textContent = `${total} answer${total === 1 ? '' : 's'} in the last ${ACTIVITY_WEEKS} weeks`;
+  el.activityStatus.textContent = t('heatmap.total', { answers: t('heatmap.answers', { n: total }), weeks: ACTIVITY_WEEKS });
 }
+
+// #675: the DnD Save button is translated here (and on locale change).
+function translateDndSave() {
+  if (el.btnDndSave) el.btnDndSave.textContent = t('dnd.save');
+}
+translateDndSave();
+onLocaleChange(translateDndSave);
 
 async function refreshActivityHeatmap() {
   try {
