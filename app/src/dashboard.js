@@ -1,7 +1,7 @@
 import { openSecureLocalWallet } from './localWallet.js';
 import { createWalletKit, wireConnectButtons } from './wallet.js';
 import { subscribeQuestionStatus } from './statusChannel.js';
-import { initI18n, onLocaleChange, t, formatUsdc, formatNumber } from './i18n.js';
+import { initI18n, onLocaleChange, t, formatUsdc, formatNumber, formatSeconds } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
 import { describeStatus } from './questionStatus.js';
 import { renderFencedCode } from './codeBlocks.js';
@@ -67,13 +67,14 @@ const state = {
   starredOnly: false,
   // questionId -> <li>, so a pushed status change patches one row in place.
   items: new Map(),
+  // questionId -> last rendered data and a signature for the visible row.
+  itemSnapshots: new Map(),
   get identity() {
     return this.identities.get(this.address) || null;
   },
   // questionId -> setInterval handle for that row's cancel countdown. Kept
   // here (not on the <li>) so render() can clear every live countdown before
-  // it replaces the list — otherwise a detached row's interval keeps ticking
-  // forever (issue #282).
+  // identity changes or a row is replaced.
   countdowns: new Map(),
 };
 
@@ -170,12 +171,29 @@ async function switchIdentity(address, wallet = null) {
   }
   log(`Connected ${address}`);
   setSupportWallet(address);
+  // #673: never show the previous wallet's questions, spend or countdowns
+  // under the new address while its snapshot loads (or if signing fails).
+  clearCountdowns();
+  state.lastData = null;
+  state.items.clear();
+  state.itemSnapshots.clear();
+  const loading = document.createElement('li');
+  loading.className = 'muted small';
+  loading.textContent = t('dash.loading');
+  el.questionList.replaceChildren(loading);
+  for (const stat of document.querySelectorAll('#panel-dashboard [id^="stat-"]')) stat.textContent = '—';
   startLiveUpdates(); // fetches the initial snapshot
   setConnectButtonsBusy(false);
 }
 
 el.accountSelect?.addEventListener('change', () => switchIdentity(el.accountSelect.value));
 el.btnAddWallet?.addEventListener('click', () => el.btnConnect.click());
+// #674: "+ Add wallet" from the catalog.
+function translateAddWallet() {
+  if (el.btnAddWallet) el.btnAddWallet.textContent = t('dash.addWallet');
+}
+translateAddWallet();
+onLocaleChange(translateAddWallet);
 
 // Live updates (issue #6): polling via statusChannel.js, which re-fetches the
 // snapshot on an interval, on tab refocus, and on Refresh.
@@ -209,13 +227,21 @@ el.btnRefresh.addEventListener('click', async () => {
   }
 });
 
-onLocaleChange(() => state.lastData && render(state.lastData));
+onLocaleChange(() => {
+  for (const snapshot of state.itemSnapshots.values()) snapshot.signature = null;
+  if (state.lastData) render(state.lastData);
+});
 
-// Clears every live cancel countdown. Called before render() replaces the
-// question list so a detached row's setInterval can't keep ticking (#282).
+// Clear countdowns when an identity changes or the associated row is removed.
 function clearCountdowns() {
   for (const handle of state.countdowns.values()) clearInterval(handle);
   state.countdowns.clear();
+}
+
+function clearCountdown(questionId) {
+  const handle = state.countdowns.get(questionId);
+  if (handle) clearInterval(handle);
+  state.countdowns.delete(questionId);
 }
 
 function render(data) {
@@ -232,23 +258,60 @@ function render(data) {
 function renderQuestionList() {
   const data = state.lastData;
   if (!data) return;
-  clearCountdowns();
-  el.questionList.innerHTML = '';
-  state.items.clear();
-  if (data.questions.length === 0) {
-    const li = document.createElement('li');
-    li.className = 'muted small';
-    li.textContent = t('dash.empty');
-    li.textContent = t('dash.none');
-    el.questionList.appendChild(li);
-    return;
+  const questions = data.questions || [];
+  let emptyItem = el.questionList.querySelector('#question-list-empty');
+  if (!emptyItem) {
+    emptyItem = document.createElement('li');
+    emptyItem.id = 'question-list-empty';
+    emptyItem.className = 'muted small';
+    el.questionList.prepend(emptyItem);
+  }
+  const emptyLabel = t(questions.length ? 'dash.none' : 'dash.empty');
+  if (emptyItem.textContent !== emptyLabel) emptyItem.textContent = emptyLabel;
+  if (emptyItem.hidden !== (questions.length > 0)) emptyItem.hidden = questions.length > 0;
+
+  const nextIds = new Set(questions.map((q) => q.questionId));
+  for (const [questionId, item] of state.items) {
+    if (nextIds.has(questionId)) continue;
+    clearCountdown(questionId);
+    state.itemSnapshots.delete(questionId);
+    item.remove();
+    state.items.delete(questionId);
   }
 
-  for (const q of data.questions) {
-    const li = renderQuestionItem(q);
-    state.items.set(q.questionId, li);
-    el.questionList.appendChild(li);
-  }
+  questions.forEach((q, index) => {
+    const signature = JSON.stringify(q);
+    const snapshot = state.itemSnapshots.get(q.questionId);
+    let item = state.items.get(q.questionId);
+    if (!item || snapshot?.signature !== signature) {
+      const active = item && item.contains(document.activeElement) ? document.activeElement : null;
+      const focusSelector = active?.classList.contains('star-toggle')
+        ? '.star-toggle'
+        : active?.closest('.cancel-controls')
+          ? '.cancel-controls button'
+          : null;
+      if (item) clearCountdown(q.questionId);
+      const replacement = renderQuestionItem(q);
+      if (item) {
+        item.replaceWith(replacement);
+        if (focusSelector) replacement.querySelector(focusSelector)?.focus();
+        if (snapshot && snapshot.status !== q.status) {
+          const { label } = describeStatus(q, t);
+          const question = q.question || q.questionId;
+          document.getElementById('question-announcement').textContent = `${question}: ${label}`;
+        }
+      } else {
+        el.questionList.append(replacement);
+      }
+      item = replacement;
+      state.items.set(q.questionId, item);
+      state.itemSnapshots.set(q.questionId, { status: q.status, signature });
+    }
+
+    const rowIndex = index + 1;
+    const rowAtIndex = el.questionList.children[rowIndex];
+    if (rowAtIndex !== item) el.questionList.insertBefore(item, rowAtIndex || null);
+  });
 }
 
 // Intensity floor for the spend calendar. A flat floor (e.g. 0.12) makes a
@@ -327,7 +390,7 @@ function renderQuestionItem(q) {
     const answerEl = document.createElement('p');
     answerEl.className = 'q-answer';
     const answerLabel = document.createElement('strong');
-    answerLabel.textContent = 'Answer: ';
+    answerLabel.textContent = t('dash.answerLabel');
     answerEl.append(answerLabel, q.answer);
     left.append(answerEl);
   }
@@ -379,7 +442,9 @@ function renderCancelControls(q, cancellableUntil = q.cancellableUntil ?? q.canc
   const btnCancel = document.createElement('button');
   btnCancel.type = 'button';
   btnCancel.className = 'secondary';
-  btnCancel.textContent = 'Cancel';
+  btnCancel.textContent = t('dash.cancel');
+  // #674: each Cancel button names its question.
+  btnCancel.setAttribute('aria-label', t('dash.cancelQuestion', { question: q.question ?? q.questionId }));
 
   wrap.append(track, label, btnCancel);
 
@@ -390,15 +455,17 @@ function renderCancelControls(q, cancellableUntil = q.cancellableUntil ?? q.canc
     const remainingMs = cancellableUntil - Date.now();
     if (remainingMs <= 0) {
       clearInterval(handle);
+      state.countdowns.delete(q.questionId);
       wrap.remove();
       return;
     }
     const pct = Math.max(0, Math.min(100, (remainingMs / total) * 100));
     bar.style.width = `${pct}%`;
-    label.textContent = `You can cancel this for ${Math.ceil(remainingMs / 1000)}s`;
+    label.textContent = t('dash.cancelCountdown', { time: formatSeconds(Math.ceil(remainingMs / 1000)) });
   }
   tick();
   handle = setInterval(tick, 250);
+  state.countdowns.set(q.questionId, handle);
 
   btnCancel.addEventListener('click', async () => {
     btnCancel.disabled = true;
@@ -413,19 +480,19 @@ function renderCancelControls(q, cancellableUntil = q.cancellableUntil ?? q.canc
         }
       );
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `unexpected status ${res.status}`);
-      clearInterval(handle);
+      clearCountdown(q.questionId);
       wrap.remove();
       const li = wrap.closest('.question-item');
       if (li) {
         const badge = li.querySelector('.badge');
         if (badge) {
           badge.className = 'badge badge-refunded';
-          badge.textContent = 'cancelled';
+          badge.textContent = t('status.cancelled');
         }
       }
       log(`Cancelled question ${q.questionId}.`);
     } catch (err) {
-      clearInterval(handle);
+      clearCountdown(q.questionId);
       btnCancel.disabled = false;
       log(`Could not cancel question ${q.questionId}: ${err.message}`);
     }
@@ -465,5 +532,6 @@ el.connect.addEventListener(
 initSupportChat('payer');
 
 window.addEventListener('arbiter:usdc-precision-changed', () => {
+  for (const snapshot of state.itemSnapshots.values()) snapshot.signature = null;
   if (state.lastData) render(state.lastData);
 });

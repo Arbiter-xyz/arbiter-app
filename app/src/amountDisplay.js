@@ -1,3 +1,4 @@
+import { t } from './i18n.js';
 import { toggleUsdcDisplayPrecision } from './units.js';
 
 // A full page reload here would silently discard any unsaved state the user
@@ -8,7 +9,7 @@ import { toggleUsdcDisplayPrecision } from './units.js';
 document.querySelectorAll('[data-usdc-precision-toggle]').forEach((button) => {
   button.addEventListener('click', () => {
     const precision = toggleUsdcDisplayPrecision();
-    button.textContent = `${precision}-decimal USDC`;
+    button.textContent = t('dash.precisionLabel', { n: precision });
     window.dispatchEvent(new CustomEvent('arbiter:usdc-precision-changed', { detail: { precision } }));
   });
 });
