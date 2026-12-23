@@ -113,7 +113,7 @@ into dependency-ordered work:
 app/          # Vite worker console (index.html) + buyer dashboard (dashboard.html)
 landing/      # static marketing site + live "try it now" sandbox widget
 demo-agent/   # headless buyer/worker/proof scripts (ask.js, worker-sim.js, sponsored-demo.js)
-e2e/          # browser click-through harness
+e2e/          # e2e docs (Playwright specs live in app/e2e/)
 ```
 
 ## Notable pieces

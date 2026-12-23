@@ -1,8 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   stroopsFromUsdcInput,
   usdcFromStroops,
   boundAnchorWithdrawalAmount,
+  formatUsdc,
+  toggleUsdcDisplayPrecision,
 } from './units.js';
 
 describe('stroopsFromUsdcInput', () => {
@@ -77,5 +79,34 @@ describe('boundAnchorWithdrawalAmount', () => {
     expect(() => boundAnchorWithdrawalAmount('abc', 10_000_000n)).toThrow(
       /invalid withdrawal amount/,
     );
+  });
+});
+
+describe('USDC display precision (#602)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('does not throw when storage access throws', () => {
+    const boom = () => {
+      throw new DOMException('The operation is insecure.', 'SecurityError');
+    };
+    vi.stubGlobal('localStorage', { getItem: boom, setItem: boom, removeItem: boom });
+
+    expect(formatUsdc(1.5)).toBe('1.50 USDC');
+    expect(() => toggleUsdcDisplayPrecision()).not.toThrow();
+    expect(formatUsdc('abc')).toBe('— USDC');
+  });
+
+  it('toggles and persists the precision when storage works', () => {
+    const m = new Map();
+    vi.stubGlobal('localStorage', {
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => m.set(k, String(v)),
+      removeItem: (k) => m.delete(k),
+    });
+
+    expect(toggleUsdcDisplayPrecision()).toBe('7');
+    expect(formatUsdc(1.5)).toBe('1.5000000 USDC');
+    expect(toggleUsdcDisplayPrecision()).toBe('2');
+    expect(formatUsdc(1.5)).toBe('1.50 USDC');
   });
 });
