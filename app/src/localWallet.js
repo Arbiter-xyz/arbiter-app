@@ -1,4 +1,4 @@
-import { Keypair, TransactionBuilder, Networks } from '@stellar/stellar-sdk';
+import { Keypair, StrKey, TransactionBuilder, Networks } from '@stellar/stellar-sdk';
 
 /**
  * A locally-generated, browser-held keypair as an alternative to installing
@@ -295,6 +295,39 @@ export class LedgerAuthEntryUnsupportedError extends Error {
   }
 }
 
+// USB vendor id assigned to Ledger SAS.
+export const LEDGER_USB_VENDOR_ID = 0x2c97;
+
+// The device (or a getPublicKey override) may return a G... address or the
+// raw 32-byte ed25519 key. Raw bytes used to be hex-encoded and passed to
+// Keypair.fromPublicKey, which only accepts a StrKey and so always threw.
+function ledgerKeypair(publicKey) {
+  if (typeof publicKey === 'string') return Keypair.fromPublicKey(publicKey);
+  const bytes = Buffer.from(publicKey || []);
+  if (bytes.length !== 32) throw new Error(`Ledger returned a ${bytes.length}-byte public key; expected 32.`);
+  return Keypair.fromPublicKey(StrKey.encodeEd25519PublicKey(bytes));
+}
+
+/**
+ * Wording for the log line shown after the user confirms their backup.
+ * #260: "locked-fallback" (no WebCrypto Ed25519) keeps the seed encrypted
+ * in the worker, which is weaker than "locked", so it must not be described
+ * as non-exportable.
+ */
+export function lockedExportMessage(state) {
+  if (state === 'locked') {
+    return 'Backup confirmed — the quick-start key is now locked in this browser and can no longer be exported.';
+  }
+  if (state === 'locked-fallback') {
+    return (
+      'Backup confirmed — export is now disabled, but this browser has no WebCrypto Ed25519 support, ' +
+      'so the key stays encrypted inside the wallet worker instead of becoming non-extractable. ' +
+      'Code that compromises this page could still recover it. Use an extension or hardware wallet for larger balances.'
+    );
+  }
+  return `Backup confirmed, but the quick-start key could not be locked (state: ${state ?? 'unknown'}).`;
+}
+
 /**
  * Build a wallet object backed by a real Ledger device.
  *
@@ -323,6 +356,13 @@ export function createLedgerWallet(opts = {}) {
 
   if (!transport || typeof transport.send !== 'function') {
     throw new Error('createLedgerWallet requires an open Ledger transport');
+  }
+  // #266: WebHID/WebUSB transports expose the underlying device. When one is
+  // present it must be a Ledger; we can't prove provenance for transports
+  // that don't expose a device, so the signature check below is the backstop.
+  const device = transport.device;
+  if (device && typeof device.vendorId === 'number' && device.vendorId !== LEDGER_USB_VENDOR_ID) {
+    throw new Error('createLedgerWallet: transport device is not a Ledger');
   }
 
   // Stellar app APDU constants (see LedgerHQ/app-stellar).
@@ -387,20 +427,22 @@ export function createLedgerWallet(opts = {}) {
     id: 'ledger',
     async getAddress() {
       const { publicKey } = await devicePublicKey();
-      const keypair = Keypair.fromPublicKey(
-        typeof publicKey === 'string' ? publicKey : Buffer.from(publicKey).toString('hex')
-      );
-      return { address: keypair.publicKey() };
+      return { address: ledgerKeypair(publicKey).publicKey() };
     },
     async signTransaction(xdr, signOpts = {}) {
       const passphrase = signOpts.networkPassphrase || networkPassphrase;
       const { signature } = await deviceSignEnvelope(xdr);
       const tx = TransactionBuilder.fromXDR(xdr, passphrase);
       const { publicKey } = await devicePublicKey();
-      const keypair = Keypair.fromPublicKey(
-        typeof publicKey === 'string' ? publicKey : Buffer.from(publicKey).toString('hex')
-      );
-      tx.addSignature(keypair.publicKey(), Buffer.from(signature).toString('base64'));
+      const keypair = ledgerKeypair(publicKey);
+      const sigBytes = Buffer.from(signature);
+      // #266: whatever produced the signature (the raw transport or an
+      // injected signEnvelope override), only attach it if it really is the
+      // device key's signature over this transaction.
+      if (!keypair.verify(tx.hash(), sigBytes)) {
+        throw new Error('Ledger signature does not match the device public key; refusing to attach it.');
+      }
+      tx.addSignature(keypair.publicKey(), sigBytes.toString('base64'));
       return { signedTxXdr: tx.toXDR() };
     },
     /**
@@ -467,7 +509,7 @@ export async function openSecureLocalWallet() {
       return { address: info.address };
     },
     async signTransaction(xdr, opts = {}) {
-      return rpc('sign', { xdr, networkPassphrase: opts.networkPassphrase });
+      return rpc('sign', { xdr, networkPassphrase: opts.networkPassphrase, purpose: opts.purpose });
     },
     /** Raw secret for the one-time backup; null once export is locked. */
     exportSecret: () => rpc('exportSecret'),

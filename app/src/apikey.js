@@ -9,7 +9,7 @@
 
 import { takeQueryParam } from './queryParam.js';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { BACKEND_URL } from './config.js';
 
 const el = {
   checkoutForm: document.getElementById('apikey-checkout-form'),
@@ -60,6 +60,9 @@ async function maybeResumeFromRedirect() {
 function revealApiKey(apiKey) {
   el.revealInput.value = apiKey;
   el.reveal.classList.remove('hidden');
+  // #667: the key is shown once — move focus to it so it isn't missed.
+  el.revealInput.focus();
+  el.revealInput.select?.();
 }
 
 function showAccount(creditBalance) {

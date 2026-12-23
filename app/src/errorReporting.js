@@ -24,11 +24,14 @@ const PATTERNS = [
   /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, // bearer tokens
   /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, // JWTs
   /\b[0-9a-f]{64}\b/gi, // hex keys / hashes
+  /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{16,}/g, // two-segment backend session tokens (#587)
+  /\bak_(live|test)_[0-9a-f]{32,}/gi, // customer ak_live_/ak_test_ API keys (#587)
 ];
 const SENSITIVE_KEY = /secret|token|authorization|password|seed|mnemonic|private|kyc|cookie|address|pubkey|apikey|api_key/i;
 
 export function scrubString(value) {
-  return PATTERNS.reduce((s, re) => s.replace(re, '[redacted]'), String(value));
+  const scrubbed = PATTERNS.reduce((s, re) => s.replace(re, '[redacted]'), String(value));
+  return scrubbed.replace(/([?&](?:token|apiKey|key)=)[^&#\s]+/gi, '$1[redacted]');
 }
 
 export function scrubValue(value, depth = 0) {

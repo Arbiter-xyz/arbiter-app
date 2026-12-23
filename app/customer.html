@@ -3,10 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' %%CSP_SCRIPT_ORIGINS%%; connect-src 'self' %%CSP_ORIGINS%%; img-src 'self' data: %%CSP_ORIGINS%%; style-src 'self' 'unsafe-inline'; worker-src 'self'; object-src 'none'; base-uri 'none'" />
     <title>Arbiter — Customer Account</title>
+    <script src="/theme-init.js"></script>
     <link rel="stylesheet" href="/src/style.css" />
     <script type="module" src="/src/theme.js"></script>
+    <style>
+      .webhook-row {
+        flex-wrap: wrap;
+        gap: 0.5rem;
+      }
+      .webhook-row input {
+        min-width: 0;
+      }
+      .webhook-row button {
+        min-width: 24px;
+        min-height: 24px;
+      }
+      @media (max-width: 480px) {
+        .webhook-row input {
+          flex: 1 1 100%;
+        }
+      }
+    </style>
   </head>
   <body>
     <a class="skip-link" href="#main" data-i18n="skip">Skip to main content</a>
@@ -67,7 +87,7 @@
           </p>
           <form id="form-webhook">
             <label for="webhook-url-input" class="sr-only">Webhook URL</label>
-            <div class="row">
+            <div class="row webhook-row">
               <input
                 id="webhook-url-input"
                 type="url"
@@ -79,7 +99,7 @@
             </div>
           </form>
           <p id="webhook-status" class="muted small" role="status" aria-live="polite"></p>
-          <div id="webhook-secret-row" class="row" hidden>
+          <div id="webhook-secret-row" class="row webhook-row" hidden>
             <label for="webhook-secret" class="sr-only">Webhook signing secret</label>
             <input id="webhook-secret" type="text" readonly aria-label="Webhook signing secret" style="flex: 1; padding: 0.5rem 0.7rem; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--fg)" />
             <button id="btn-webhook-secret-copy" class="secondary" type="button">Copy secret</button>
