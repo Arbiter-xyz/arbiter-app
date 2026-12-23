@@ -14,8 +14,14 @@
 // is applied per chat user, not per bot process.
 
 import { pathToFileURL } from "node:url";
+import { pollJob } from "./lib/stellar.js";
 
 const BACKEND_URL = process.env.BACKEND_URL || "http://localhost:4000";
+
+// /oracle/sandbox answers 202 with a jobId; the answer arrives once the job
+// settles, so we poll for it (same defaults as ask.js).
+const POLL_INTERVAL_MS = Number(process.env.POLL_INTERVAL_MS || 2000);
+const POLL_TIMEOUT_MS = Number(process.env.POLL_TIMEOUT_MS || 120_000);
 
 // Per-user rate limiting. Keyed by chat user id so one user cannot exhaust a
 // shared sandbox quota for everyone else in the workspace.
@@ -57,6 +63,29 @@ function formatReply(result) {
   return typeof answer === "string" ? answer : JSON.stringify(answer);
 }
 
+// Formats a settled job (from pollJob) for posting back in-channel.
+function formatJob(job) {
+  if (job.outcome === "resolved") return String(job.answer);
+  if (job.outcome === "refunded") {
+    return `Question refunded: ${job.reason ?? "no answer was reached"}.`;
+  }
+  return `The oracle could not settle this question on-chain (${job.outcome ?? "unknown"}): ${job.reason ?? "no reason given"}.`;
+}
+
+// Waits for the sandbox job to settle and returns the reply text. A timeout
+// or polling failure is reported as a message, not thrown.
+async function awaitJobReply(jobId) {
+  try {
+    const job = await pollJob(BACKEND_URL, jobId, {
+      intervalMs: POLL_INTERVAL_MS,
+      timeoutMs: POLL_TIMEOUT_MS,
+    });
+    return formatJob(job);
+  } catch (err) {
+    return `Sorry, I couldn't get an answer for job ${jobId}: ${err.message}`;
+  }
+}
+
 async function handleAsk(userId, question) {
   const limit = checkRateLimit(userId);
   if (!limit.allowed) {
@@ -65,6 +94,7 @@ async function handleAsk(userId, question) {
   }
   try {
     const result = await askSandbox(question);
+    if (result && result.jobId) return awaitJobReply(result.jobId);
     return formatReply(result);
   } catch (err) {
     return `Sorry, I couldn't reach the oracle: ${err.message}`;

@@ -92,9 +92,9 @@ For translations (which catalog to edit, `data-i18n` attributes, plurals,
 RTL, adding a locale), see [`docs/i18n.md`](docs/i18n.md).
 
 A wallet holder who both asks and answers questions reconnects twice, in
-two different tabs, because nothing carries that connection across pages
-(`ensureSession()` is duplicated near-identically in `app/src/main.js`
-and `app/src/dashboard.js`).
+two different tabs, because nothing carries that connection across pages. The session-proving
+logic is shared in `app/src/session.js` (`ensureSession()`), which the worker
+console and buyer dashboard call. Each page still keeps its own session state.
 
 The target is one unified app shell behind a single connection, with
 role-aware views and a consistent design system applied across every
@@ -135,14 +135,14 @@ e2e/          # e2e docs (Playwright specs live in app/e2e/)
   session: closing the browser means pasting them again. Copies an older
   build left in `localStorage` are deleted on load.
 
-## Notification digest (pending backend)
+## Notification digest (not implemented)
 
-The push panel has an instant / daily / weekly digest toggle, marked "coming
-soon" and non-functional until the backend supports it. It POSTs
-`{ token, digest: 'instant' | 'daily' | 'weekly' }` (session token from
-`ensureSession()`) to `/workers/:address/digest`, and shows a "not supported
-yet" message on 404/405/501. Required from arbiter-backend, none of which exists
-today:
+The push panel has an instant / daily / weekly digest selector
+(`#digest-select` in `app/index.html`). It is marked "coming soon" and is not
+saved: nothing in `app/src/` sends it anywhere. `main.js` only looks up the
+`digest-select` and `digest-status` elements. There is no client call to
+`/workers/:address/digest`. Required from arbiter-backend before this can work,
+none of which exists today:
 
 - that endpoint, persisting the per-worker preference;
 - email (or other digest) delivery — `push.js` only does instant Web Push;
@@ -185,32 +185,3 @@ cp .env.example .env
 node sandbox-ask.js "What year did Stellar launch?"   # zero setup
 node ask.js "What is the capital of France?"           # real on-chain flow
 ```
-
-Verified live against a real deployed contract on Stellar testnet — see
-`demo-agent/README.md` for the full walkthrough.
-
-## Deploy headers
-
-Response headers are not set by the app's HTML. The `<meta>` CSP cannot
-carry `frame-ancestors`, so clickjacking protection has to come from the
-host. The authoritative header config is `app/public/_headers`, which is
-in Netlify / Cloudflare Pages format and is copied to the build root by
-Vite. It sets `frame-ancestors 'none'`, `X-Frame-Options: DENY`,
-`nosniff`, a referrer policy and a minimal `Permissions-Policy`.
-
-The host must honour `_headers`. If you deploy somewhere else (for
-example Vercel, which reads `vercel.json`), port the same headers to that
-host's config and treat that file as authoritative instead. Verify after
-each deploy:
-
-```sh
-curl -sI https://<app-host>/ | grep -iE 'content-security-policy|x-frame-options|x-content-type-options'
-curl -sI https://<app-host>/admin.html | grep -iE 'content-security-policy|x-frame-options'
-```
-
-Vite dev/preview servers do not send these headers.
-
-## Handsoff notes
-
-<!-- handsoff-issue-505 -->
-- #505: README: remove the "Handsoff notes" appendix of issue titles

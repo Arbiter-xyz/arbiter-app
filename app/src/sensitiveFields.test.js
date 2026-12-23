@@ -8,6 +8,10 @@ describe("SENSITIVE_FIELD_IDS (#457)", () => {
     expect(SENSITIVE_FIELD_IDS).toContain("webhook-status");
   });
 
+  it("covers the rotated API key shown on the customer page (#608)", () => {
+    expect(SENSITIVE_FIELD_IDS).toContain("rotated-key-input");
+  });
+
   it("is fully covered by the session-replay block list", () => {
     expect(assertBlockedSelectorsCoverSensitiveFields()).toEqual([]);
   });
