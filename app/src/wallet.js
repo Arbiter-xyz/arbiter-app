@@ -7,6 +7,7 @@ import { AlbedoModule } from '@creit.tech/stellar-wallets-kit/modules/albedo';
 import { HotWalletModule } from '@creit.tech/stellar-wallets-kit/modules/hotwallet';
 import { LedgerModule } from '@creit.tech/stellar-wallets-kit/modules/ledger';
 import { openSecureLocalWallet } from './localWallet.js';
+import { onLocaleChange } from './i18n.js';
 import { networkMismatchMessage, walletNetworkPassphrase } from './networkCheck.js';
 
 // Shared wallet-connect setup for the worker console (main.js) and the buyer
@@ -64,23 +65,35 @@ export function createWalletKit() {
  */
 // #679: blocking inline message next to the connect button, shared by both
 // pages (no page markup needed). An empty message clears it.
-function showConnectAlert(connectButton, message) {
-  if (!connectButton?.parentElement) return;
-  let alertEl = connectButton.parentElement.querySelector('.connect-network-alert');
+export function clearConnectAlert(container) {
+  container?.querySelector?.('.connect-network-alert')?.remove();
+}
+
+function showConnectAlert(connectButton, message, alertContainer) {
+  const container = alertContainer || connectButton?.parentElement;
+  if (!container) return;
   if (!message) {
-    alertEl?.remove();
+    clearConnectAlert(container);
     return;
   }
+  let alertEl = container.querySelector('.connect-network-alert');
   if (!alertEl) {
     alertEl = document.createElement('p');
     alertEl.className = 'connect-network-alert warning small';
     alertEl.setAttribute('role', 'alert');
-    connectButton.insertAdjacentElement('afterend', alertEl);
+    if (alertContainer) container.append(alertEl);
+    else connectButton.insertAdjacentElement('afterend', alertEl);
   }
   alertEl.textContent = message;
 }
 
-export function wireConnectButtons({ kit, connectButton, quickStartButton, onActivated, onError, onNetworkMismatch }) {
+export function wireConnectButtons({ kit, connectButton, quickStartButton, alertContainer, onActivated, onError, onNetworkMismatch }) {
+  let activeMismatchNetwork = null;
+  onLocaleChange(() => {
+    if (!activeMismatchNetwork) return;
+    const msg = networkMismatchMessage(activeMismatchNetwork);
+    if (msg) showConnectAlert(connectButton, msg, alertContainer);
+  });
   function setBusy(busy) {
     if (connectButton) connectButton.disabled = busy;
     if (quickStartButton) quickStartButton.disabled = busy;
@@ -93,14 +106,17 @@ export function wireConnectButtons({ kit, connectButton, quickStartButton, onAct
       // rejecting if the user closes the modal.
       const { address } = await kit.authModal();
       // #679: stop before activating a wallet that's on the wrong network.
-      const mismatch = networkMismatchMessage(await walletNetworkPassphrase(kit));
+      const actualNetwork = await walletNetworkPassphrase(kit);
+      const mismatch = networkMismatchMessage(actualNetwork);
       if (mismatch) {
-        showConnectAlert(connectButton, mismatch);
+        activeMismatchNetwork = actualNetwork;
+        showConnectAlert(connectButton, mismatch, alertContainer);
         onError?.(mismatch);
         onNetworkMismatch?.(mismatch);
         return;
       }
-      showConnectAlert(connectButton, '');
+      activeMismatchNetwork = null;
+      showConnectAlert(connectButton, '', alertContainer);
       await onActivated(kit, address, { quickStart: false });
     } catch (err) {
       onError?.(`Wallet connect failed: ${err.message}`);
@@ -115,6 +131,8 @@ export function wireConnectButtons({ kit, connectButton, quickStartButton, onAct
       try {
         const localWallet = await openSecureLocalWallet();
         const { address } = await localWallet.getAddress();
+        activeMismatchNetwork = null;
+        showConnectAlert(connectButton, '', alertContainer);
         await onActivated(localWallet, address, { quickStart: true });
         setBusy(false);
       } catch (err) {
