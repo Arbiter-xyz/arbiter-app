@@ -24,7 +24,9 @@ export function createNotificationCenter({ mount, storageKey }) {
   const bell = wrap.querySelector('.notif-bell');
   const badge = wrap.querySelector('.notif-badge');
   const panel = wrap.querySelector('.notif-panel');
+  const clearButton = wrap.querySelector('.notif-clear');
   const list = wrap.querySelector('.notif-list');
+  const clearBtn = wrap.querySelector('.notif-clear');
 
   function save() {
     try {
@@ -74,6 +76,9 @@ export function createNotificationCenter({ mount, storageKey }) {
       save();
     }
     render();
+    if (open) {
+      clearButton.focus();
+    }
   }
 
   function onBellClick() {
@@ -87,13 +92,21 @@ export function createNotificationCenter({ mount, storageKey }) {
   function onDocumentClick(evt) {
     if (!wrap.contains(evt.target)) setOpen(false);
   }
+  function onDocumentKeydown(evt) {
+    if ((evt.key === 'Escape' || evt.key === 'Esc') && !panel.classList.contains('hidden')) {
+      evt.preventDefault();
+      setOpen(false);
+      bell.focus();
+    }
+  }
   function onServiceWorkerMessage(evt) {
     if (evt.data?.type === 'arbiter:notify') push(evt.data.message);
   }
 
   bell.addEventListener('click', onBellClick);
-  wrap.querySelector('.notif-clear').addEventListener('click', onClearClick);
+  clearButton.addEventListener('click', onClearClick);
   document.addEventListener('click', onDocumentClick);
+  document.addEventListener('keydown', onDocumentKeydown);
 
   // Push payloads the service worker relays to open tabs (see sw.js).
   navigator.serviceWorker?.addEventListener('message', onServiceWorkerMessage);
@@ -105,25 +118,15 @@ export function createNotificationCenter({ mount, storageKey }) {
     render();
   }
 
-  // Issue #271: surface the status channel's per-tab fallback (no
-  // navigator.locks) so users can tell "shared push" from "per-tab" mode.
-  function setChannelMode(mode) {
-    const perTab = mode === 'per-tab';
-    bell.classList.toggle('notif-per-tab', perTab);
-    bell.title = perTab
-      ? 'Live updates are per-tab (cross-tab sync unavailable in this browser)'
-      : 'Live updates are shared across tabs';
-    bell.setAttribute('aria-label', perTab ? 'Notifications (per-tab live updates)' : 'Notifications');
-  }
-
   function destroy() {
     bell.removeEventListener('click', onBellClick);
-    wrap.querySelector('.notif-clear').removeEventListener('click', onClearClick);
+    clearButton.removeEventListener('click', onClearClick);
     document.removeEventListener('click', onDocumentClick);
+    document.removeEventListener('keydown', onDocumentKeydown);
     navigator.serviceWorker?.removeEventListener('message', onServiceWorkerMessage);
     wrap.remove();
   }
 
   render();
-  return { push, setChannelMode, destroy };
+  return { push, destroy };
 }

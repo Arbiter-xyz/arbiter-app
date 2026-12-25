@@ -6,11 +6,17 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   app:
     name: Worker console + dashboard (build + audit)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Test builds with no production backend URL (issue #633).
+    env:
+      ALLOW_LOCAL_BACKEND: '1'
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -25,6 +31,20 @@ jobs:
       # exact match and failed on it in practice; npm install tolerates it.
       - run: npm install --no-audit --no-fund
         working-directory: app
+      # Lint gate (issue #513). The ESLint config from #294 exists to catch
+      # ReferenceError-class bugs (no-undef) before runtime, but CI never ran
+      # it — which is how undefined identifiers reached main. Run it before
+      # the build so a no-undef error fails fast.
+      - name: Lint (no-undef gate)
+        run: npm run lint
+        working-directory: app
+      # DOM-reference gate (issue #643): JS must not look up ids that no HTML
+      # page defines. Starts non-blocking because the existing dead lookups
+      # (#409, #421, #425) still fail it; drop continue-on-error once they land.
+      - name: DOM reference check (ids looked up in JS vs HTML)
+        run: npm run check:dom-refs
+        working-directory: app
+        continue-on-error: true
       - run: npm run build
         working-directory: app
       # Hard, enforced bundle-size budget (issue #4). The wallet-kit chunk
@@ -85,10 +105,10 @@ jobs:
   e2e:
     name: E2E (Playwright wallet-connect smoke, stubbed backend)
     runs-on: ubuntu-latest
-    # Real testnet transactions (sponsor funding, paid question, settlement)
-    # are inherently slower than unit tests; give the suite room to retry
-    # through testnet congestion without masking real regressions.
-    timeout-minutes: 20
+    # This is a stubbed-backend smoke test: the spec intercepts every backend
+    # call with page.route, so no real testnet transactions run here. 10
+    # minutes is plenty for the browser install and the smoke suite.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -105,12 +125,9 @@ jobs:
         run: npx playwright test
         working-directory: app
         env:
-          # Point the suite at a real (or realistically faked) testnet backend.
-          # Override via repo/environment secrets when running against a live
-          # testnet; the suite falls back to its local fake backend otherwise.
+          # Optional base URL override; the suite otherwise uses its local
+          # fake backend (all backend calls are stubbed via page.route).
           E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
-          E2E_TESTNET_RPC_URL: ${{ secrets.E2E_TESTNET_RPC_URL }}
-          E2E_SPONSOR_URL: ${{ secrets.E2E_SPONSOR_URL }}
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -135,8 +152,14 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
         working-directory: app
+      # Pre-flight: fail with an explicit "missing visual baseline: <path>"
+      # message when a spec's expected PNG isn't committed, instead of a bare
+      # toHaveScreenshot diff failure (issue #731).
+      - name: Check visual baselines are committed
+        run: npm run check:visual-baselines
+        working-directory: app
       # Fails on any unintended pixel diff against committed baselines.
-      # See e2e/README.md "Visual regression" for the approval workflow.
+      # See visual/README.md "Visual regression" for the approval workflow.
       - name: Run visual regression suite
         run: npm run visual
         working-directory: app
@@ -163,11 +186,8 @@ jobs:
           cache-dependency-path: demo-agent/package-lock.json
       - run: npm ci
         working-directory: demo-agent
-      # The demo-agent package.json's "bot" and "check" scripts reference
-      # bot.js, which does not exist in the repo (issue #236). Running
-      # `npm run check` here would fail on the missing file, so the syntax
-      # check is skipped until the scripts are corrected. The dependency
-      # audit below still runs and is the meaningful gate for this job.
+      - run: npm run check
+        working-directory: demo-agent
       - name: Dependency audit (fails only on high/critical)
         run: npm audit --omit=dev --audit-level=high
         working-directory: demo-agent

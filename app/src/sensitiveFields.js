@@ -11,4 +11,12 @@ export const SENSITIVE_FIELD_IDS = [
   'admin-token-input',
   // demo.js — second admin-token entry on demo.html (same ADMIN_TOKEN)
   'demo-token',
+  // checkout.js — revealed plaintext API key on the fiat/API-key checkout page
+  'apikey-reveal-input',
+  // customer.js — where customers paste their ak_live_… API key (#457)
+  'customer-key-input',
+  // customer.js — shows a freshly rotated API key once (#608)
+  'rotated-key-input',
+  // customer.js — shows the webhook signing secret once after saving (#457)
+  'webhook-status',
 ];

@@ -171,7 +171,13 @@ export async function pollJob(backendUrl, jobId, { intervalMs = 2000, timeoutMs 
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const res = await fetch(`${backendUrl}${path}`);
-    const job = await res.json();
+    if (res.status === 404) throw new Error(`job ${jobId} not found`);
+    if (res.status >= 500) {
+      await sleep(intervalMs);
+      continue;
+    }
+    const job = await res.json().catch(() => null);
+    if (!res.ok || !job) throw new Error(`job ${jobId} status request failed: HTTP ${res.status}`);
     if (job.status === 'settled') return job;
     if (onTick) onTick(job);
     await sleep(intervalMs);

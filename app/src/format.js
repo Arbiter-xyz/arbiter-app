@@ -14,8 +14,18 @@ export function formatRatio(ratio) {
   return ratio === null || ratio === undefined ? '—' : `${(ratio * 100).toFixed(1)}%`;
 }
 
+// Public profile URL for a worker (issue #86).
+export function workerProfileUrl(id) {
+  return `/worker.html?address=${encodeURIComponent(id)}`;
+}
+
 // Formats a USDC amount (in whole units) for display, e.g. 1234.5 -> "1,234.50".
 // Null/undefined-safe so balance lines render even when a value is missing.
+//
+// Leaderboard stake/activity values arrive as whole-unit numbers, so this
+// whole-unit, null-safe formatter is appropriate for this helper.
+// Exported here so consumers (leaderboard.js, admin.js) can import it instead
+// of referencing an undefined global (issue #235).
 export function formatUsdc(amount) {
   if (amount === null || amount === undefined || Number.isNaN(Number(amount))) {
     return '—';

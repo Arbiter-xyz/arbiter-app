@@ -18,7 +18,7 @@ password, no XLM.
 | Page heap inspection / accidental logging / crash reports | Secret lived as a string in the page's JS heap for the whole session | Secret only ever exists inside the dedicated worker's heap (and only before lock); the page receives the address and signed XDR only. |
 | Malicious dependency in the page bundle | Same as XSS | Same as XSS (bounded to live signing after lock). |
 | Physical access to an unlocked device | Full control | Unchanged — out of scope for a zero-setup wallet. |
-| Backend compromise | No capability | Unchanged: no secret or share is ever sent to the backend. |
+| Backend compromise (or MITM on a misconfigured `VITE_BACKEND_URL`) | No key capability, but the backend chooses the XDR the worker signs | Bounded by the purpose check (#601, below): a session challenge, onboarding, stake or withdraw cannot carry a payment or `set_options` |
 
 ## Design
 
@@ -56,10 +56,46 @@ does not implement any Ledger-specific code beyond wiring the adapter from
 `@creit.tech/stellar-wallets-kit`, so there is no additional app-side mitigation to document
 here beyond "the transaction review UX must match what the Ledger screen shows."
 
+## Page Content-Security-Policy
+
+Every built entry page (`index`, `dashboard`, `leaderboard`, `worker`, `admin`, `customer`)
+ships a `<meta http-equiv="Content-Security-Policy">` in its `<head>`. Vite substitutes the
+allowed origins at build time: `default-src 'self'; script-src 'self' …; connect-src 'self' …;
+img-src 'self' data: …; style-src 'self' 'unsafe-inline'; worker-src 'self'; object-src 'none';
+base-uri 'none'`. The connect list always contains the backend, Horizon and Soroban RPC origins;
+Crisp, Sentry and PostHog origins are added only when their matching `VITE_*` integration is
+configured. `script-src 'self'` blocks inline scripts, and `worker-src 'self'` keeps the signer
+worker on-origin. Server-side response headers are out of scope (no hosting config in this repo).
+
+## Transaction purpose check (#601)
+The quick-start signer has no per-transaction prompt, so it does not trust the XDR it is
+given. Every `signTransaction` call passes `purpose`, and the worker (`sign` →
+`assertTxMatchesPurpose` in `app/src/txPurpose.js`) refuses the transaction unless its
+operations match that purpose. Each rule is an allowlist:
+
+| Purpose | Caller | Accepted shape |
+|---|---|---|
+| `session` | `session.js`, `main.js` | One `manageData` op sourced from the user, at sequence 0 |
+| `sep10` | `anchor.js` | `manageData` ops only, sequence 0, user is an op source |
+| `onboard` | `main.js` (sponsored onboarding) | Sponsor-sourced `beginSponsoringFutureReserves` for the user and `createAccount` to the user; user-sourced `changeTrust` and `endSponsoringFutureReserves` only |
+| `stake` | `main.js` | One `invokeHostFunction` on `VITE_ORACLE_CONTRACT_ID` calling `stake`, acting on the user |
+| `withdraw` | `main.js` | One `invokeHostFunction` on the oracle contract calling `withdraw` or `withdraw_to`, acting on the user |
+
+Anything else is refused, including an unknown or missing purpose, fee-bump transactions, and
+payments or `set_options` in any purpose. The check runs in the worker, so a compromised page
+cannot skip it by changing the caller.
+
+Limits of this check: it pins which operations and functions are allowed, not their amounts or
+the `withdraw_to` beneficiary. The beneficiary is chosen in the UI but is not passed to the
+worker, so a compromised backend could still redirect a withdrawal to another address. Pinning
+it would be a follow-up. The check also does not apply to the extension wallet
+(`createOrLoadLocalWallet`), which keeps the previous model.
+
 ## Residual risk (honest limits)
 - A live XSS can still *use* the key (sign) — as it could with any extension wallet's page
-  bridge. Mitigate with CSP and transaction review UX; hardware wallets remain recommended for
-  large balances.
+  bridge. CSP (above) blocks inline-script injection and limits where injected code can send
+  data, but a script already running on the origin can still request a signature; pair it with
+  transaction review UX. Hardware wallets remain recommended for large balances.
 - Clearing site data after locking destroys the key; the user's backup (secret copy or Shamir
   shares) is the only recovery path. The UI makes this explicit before locking.
 - The extension build (`createOrLoadLocalWallet(storage)` with `chrome.storage.local`) keeps

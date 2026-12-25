@@ -1,20 +1,44 @@
 import { truncateAddress, formatRatio } from './format.js';
+import { formatTimestamp, parseFraudThreshold } from './adminData.js';
+import { safeGet, safeSet, safeRemove } from './storage.js';
+import { snapshotViews } from './viewReset.js';
+import { parseLayout, sortViews, moveView, toggleHidden } from './adminLayout.js';
+import { renderMatchRatioChart } from './matchRatioChart.js';
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
-const TOKEN_KEY = 'arbiter-admin-token';
+import { BACKEND_URL } from './config.js';
+import { ADMIN_TOKEN_KEY, createAdminClient } from './adminApi.js';
 const DENSITY_KEY = 'arbiter-admin-density';
+const LAYOUT_KEY = 'arbiter-admin-layout';
+
+const { fetchAdmin, getToken, setToken, clearToken } = createAdminClient({
+  backendUrl: BACKEND_URL,
+  onUnauthorized: () => {
+    loaded.clear();
+    restoreViews(); // #453: don't leave the rejected session's data in the DOM
+    showLogin('That token was rejected — try again.');
+  },
+});
+
+// Views each role may open. A role missing from this map (or no role system
+// on the backend at all) keeps today's single-token full access.
+const ROLE_VIEWS = {
+  readonly: ['overview', 'transactions', 'workers', 'payers', 'pools', 'blockchain', 'fraud'],
+};
+let allowedViews = null; // null = unrestricted
 
 function applyDensity(compact) {
-  document.getElementById('admin-shell').classList.toggle('density-compact', compact);
+  document.getElementById('admin-shell')?.classList.toggle('density-compact', compact);
   const toggle = document.getElementById('density-toggle');
-  toggle.classList.toggle('active', compact);
-  toggle.setAttribute('aria-pressed', String(compact));
+  if (toggle) {
+    toggle.classList.toggle('active', compact);
+    toggle.setAttribute('aria-pressed', String(compact));
+  }
 }
 
-applyDensity(localStorage.getItem(DENSITY_KEY) === 'compact');
-document.getElementById('density-toggle').addEventListener('click', () => {
-  const compact = !document.getElementById('admin-shell').classList.contains('density-compact');
-  localStorage.setItem(DENSITY_KEY, compact ? 'compact' : 'comfortable');
+applyDensity(safeGet(DENSITY_KEY) === 'compact');
+document.getElementById('density-toggle')?.addEventListener('click', () => {
+  const compact = !document.getElementById('admin-shell')?.classList.contains('density-compact');
+  safeSet(DENSITY_KEY, compact ? 'compact' : 'comfortable');
   applyDensity(compact);
 });
 
@@ -33,8 +57,7 @@ const FRAUD_THRESHOLD_KEY = 'arbiter-admin-fraud-threshold';
 const DEFAULT_FRAUD_THRESHOLD = 0.5;
 
 function getFraudThreshold() {
-  const raw = Number(localStorage.getItem(FRAUD_THRESHOLD_KEY));
-  return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : DEFAULT_FRAUD_THRESHOLD;
+  return parseFraudThreshold(safeGet(FRAUD_THRESHOLD_KEY), DEFAULT_FRAUD_THRESHOLD);
 }
 
 // Every table below renders data that traces back to caller-controlled
@@ -42,7 +65,7 @@ function getFraudThreshold() {
 // see workerAuth.js::requiresAuth), or the fully self-reported fields
 // POST /anchor/report accepts from any session holder (status/tier/
 // amount/assetCode, rendered in the KYC/Payouts views below). This is the
-// admin console, holding a privileged bearer token in localStorage — the
+// admin console, holding a privileged bearer token in sessionStorage — the
 // one page where an innerHTML-based stored XSS would matter most. Built
 // with createElement/textContent throughout instead.
 function td(text, { className, title } = {}) {
@@ -71,31 +94,6 @@ function replaceRows(tbody, rows) {
   tbody.replaceChildren(...rows);
 }
 
-// `options` follows fetch()'s own shape (method/headers/body) — passing none
-// preserves every existing GET-only call site's behavior exactly.
-async function fetchAdmin(path, options = {}) {
-  const token = localStorage.getItem(TOKEN_KEY);
-  const res = await fetch(`${BACKEND_URL}${path}`, {
-    ...options,
-    headers: { Authorization: `Bearer ${token}`, ...(options.headers || {}) },
-  });
-  if (res.status === 401) {
-    try { localStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked — nothing stored to clear */ }
-    showLogin('That token was rejected — try again.');
-    throw new Error('unauthorized');
-  }
-  if (!res.ok) {
-    let message = `backend returned ${res.status}`;
-    try {
-      const body = await res.json();
-      if (body && body.error) message = body.error;
-    } catch {
-      // body wasn't JSON (or was empty) — fall back to the generic message.
-    }
-    throw new Error(message);
-  }
-  return res.json();
-}
 
 function showLogin(message = '') {
   document.getElementById('panel-login').classList.remove('hidden');
@@ -114,6 +112,8 @@ function showShell() {
 // ---------------------------------------------------------------------
 
 const loaded = new Set();
+// Captured before any view renders: the markup each view starts with.
+const restoreViews = snapshotViews(document, '.admin-view');
 
 async function renderOverview() {
   const canFees = canView('fees');
@@ -121,14 +121,14 @@ async function renderOverview() {
   const [fees, treasury, workers, payers] = await Promise.all([
     canFees ? fetchAdmin('/admin/fees') : null,
     canTreasury ? fetchAdmin('/admin/treasury') : null,
-    fetchAdmin('/admin/workers'),
-    fetchAdmin('/admin/payers'),
+    allWorkers(),
+    allPayers(),
   ]);
   document.getElementById('ov-fees').textContent = fees ? `${fees.totalFeeRevenue} USDC (${fees.resolvedCount})` : 'restricted';
   document.getElementById('ov-treasury-usdc').textContent = !treasury ? 'restricted' : treasury.configured ? `${treasury.usdcBalance}` : 'not configured';
   document.getElementById('ov-treasury-xlm').textContent = !treasury ? 'restricted' : treasury.configured ? `${treasury.xlmBalance}` : 'not configured';
-  document.getElementById('ov-workers').textContent = workers.workers.length;
-  document.getElementById('ov-payers').textContent = payers.payers.length;
+  document.getElementById('ov-workers').textContent = `${workers.items.length}${workers.truncated ? '+' : ''}`;
+  document.getElementById('ov-payers').textContent = `${payers.items.length}${payers.truncated ? '+' : ''}`;
 }
 
 // Pagination (issue #18): the backend's listTransactions({ limit, offset })
@@ -149,7 +149,7 @@ function renderTransactionRow(t) {
   return row([
     td(truncateAddress(String(t.questionId)), { title: t.questionId }),
     td(truncateAddress(t.payer), { title: t.payer || '' }),
-    td(`${t.amountStroops ? (Number(t.amountStroops) / 1e7).toFixed(2) : '—'} USDC`),
+    td(`${formatStroopsUsdc(t.amountStroops)} USDC`),
     statusCell,
     td(t.outcome || '—'),
     td(t.createdAt ? new Date(t.createdAt).toLocaleString() : '—', { className: 'muted small' }),
@@ -199,14 +199,14 @@ document.getElementById('btn-tx-load-more')?.addEventListener('click', loadMoreT
 
 async function renderWorkers() {
   const tbody = document.getElementById('workers-body');
-  const { workers } = await fetchAdmin('/admin/workers');
+  const { items: workers, truncated } = await allWorkers();
   if (workers.length === 0) {
     replaceRows(tbody, [emptyRow(6, 'No workers recorded yet.')]);
     return;
   }
   replaceRows(
     tbody,
-    workers.map((w) =>
+    [...(truncated ? [truncatedNote(6, workers.length)] : []), ...workers.map((w) =>
       row([
         td(truncateAddress(w.workerId), { title: w.workerId }),
         td(formatRatio(w.matchRatio)),
@@ -215,20 +215,20 @@ async function renderWorkers() {
         td(`${w.stake} USDC`),
         td(`${w.owed} USDC`),
       ]),
-    ),
+    )],
   );
 }
 
 async function renderPayers() {
   const tbody = document.getElementById('payers-body');
-  const { payers } = await fetchAdmin('/admin/payers');
+  const { items: payers, truncated } = await allPayers();
   if (payers.length === 0) {
     replaceRows(tbody, [emptyRow(5, 'No payers recorded yet.')]);
     return;
   }
   replaceRows(
     tbody,
-    payers.map((p) =>
+    [...(truncated ? [truncatedNote(5, payers.length)] : []), ...payers.map((p) =>
       row([
         td(truncateAddress(p.payerAddress), { title: p.payerAddress }),
         td(`${p.totalSpend} USDC`),
@@ -236,7 +236,7 @@ async function renderPayers() {
         td(p.settled),
         td(formatRatio(p.successRate)),
       ]),
-    ),
+    )],
   );
 }
 
@@ -339,77 +339,66 @@ function renderBlockchain() {
   panel.replaceChildren(note, backendLine);
 }
 
-// Inline-SVG histogram of established workers' match ratios (10 buckets of
-// 10%). Colors come only from CSS classes backed by the --chart-* custom
-// properties in style.css, so the chart follows the light/dark theme.
-function svgEl(tag, attrs) {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
-  return el;
-}
-
-function renderMatchRatioChart(container, ratios, flagBelow = 0.5) {
-  const buckets = new Array(10).fill(0);
-  ratios.forEach((r) => buckets[Math.min(9, Math.floor(r * 10))]++);
-  const max = Math.max(1, ...buckets);
-  const W = 400;
-  const H = 140;
-  const pad = { top: 10, bottom: 20, left: 24 };
-  const plotH = H - pad.top - pad.bottom;
-  const bw = (W - pad.left) / 10;
-
-  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Worker match-ratio distribution' });
-  svg.append(svgEl('line', { class: 'grid', x1: pad.left, x2: W, y1: pad.top + plotH, y2: pad.top + plotH }));
-  svg.append(svgEl('line', { class: 'grid', x1: pad.left, x2: W, y1: pad.top, y2: pad.top }));
-  const maxLabel = svgEl('text', { x: pad.left - 4, y: pad.top + 4, 'text-anchor': 'end' });
-  maxLabel.textContent = max;
-  svg.append(maxLabel);
-
-  buckets.forEach((count, i) => {
-    const h = (count / max) * plotH;
-    const x = pad.left + i * bw + 2;
-    const bar = svgEl('rect', {
-      class: (i + 1) / 10 <= flagBelow ? 'bar flag' : 'bar',
-      x,
-      y: pad.top + plotH - h,
-      width: bw - 4,
-      height: h,
-    });
-    const tip = svgEl('title', {});
-    tip.textContent = `${i * 10}–${(i + 1) * 10}%: ${count} worker(s)`;
-    bar.append(tip);
-    svg.append(bar);
-    if (i % 2 === 0) {
-      const label = svgEl('text', { x: x + (bw - 4) / 2, y: H - 6, 'text-anchor': 'middle' });
-      label.textContent = `${i * 10}%`;
-      svg.append(label);
-    }
-  });
-  container.replaceChildren(svg);
-}
+let fraudWorkersCache = null;
 
 async function renderFraud() {
+  const { items, truncated } = await allWorkers();
+  fraudWorkersCache = items;
+  if (truncated) console.warn(`Fraud review: evaluating the first ${items.length} workers only (page cap reached).`);
+  renderFraudView();
+}
+
+function setFraudThresholdError(input, message) {
+  const errorEl = document.getElementById('fraud-threshold-error');
+  if (message) {
+    input.setAttribute('aria-invalid', 'true');
+    if (errorEl) {
+      errorEl.textContent = message;
+      errorEl.classList.remove('hidden');
+      input.setAttribute('aria-describedby', errorEl.id);
+    }
+  } else {
+    input.removeAttribute('aria-invalid');
+    input.removeAttribute('aria-describedby');
+    if (errorEl) {
+      errorEl.textContent = '';
+      errorEl.classList.add('hidden');
+    }
+  }
+}
+
+function renderFraudView() {
   const tbody = document.getElementById('fraud-body');
   const thresholdInput = document.getElementById('fraud-threshold');
-  thresholdInput.value = getFraudThreshold();
+  const currentThreshold = getFraudThreshold();
+  thresholdInput.value = currentThreshold;
+  setFraudThresholdError(thresholdInput, '');
   thresholdInput.onchange = () => {
-    const v = Number(thresholdInput.value);
-    if (Number.isFinite(v) && v >= 0 && v <= 1) {
-      localStorage.setItem(FRAUD_THRESHOLD_KEY, String(v));
-      renderFraud();
+    const raw = thresholdInput.value.trim();
+    if (raw === '') {
+      thresholdInput.value = currentThreshold;
+      setFraudThresholdError(thresholdInput, 'Enter a number between 0 and 1. The previous threshold is still in use.');
+      return;
     }
+    const v = Number(raw);
+    if (!Number.isFinite(v) || v < 0 || v > 1) {
+      thresholdInput.value = currentThreshold;
+      setFraudThresholdError(thresholdInput, 'Threshold must be a number between 0 and 1. The previous threshold is still in use.');
+      return;
+    }
+    setFraudThresholdError(thresholdInput, '');
+    safeSet(FRAUD_THRESHOLD_KEY, String(v));
+    renderFraud();
   };
-  const { workers } = await fetchAdmin('/admin/workers');
+  const workers = fraudWorkersCache || [];
   renderMatchRatioChart(
     document.getElementById('fraud-chart'),
     workers.filter((w) => w.established && w.matchRatio !== null).map((w) => w.matchRatio),
     getFraudThreshold(),
   );
-  const flagged = workers
-    .filter((w) => w.established && w.matchRatio !== null)
-    .sort((a, b) => a.matchRatio - b.matchRatio);
+  const flagged = fraudCandidates(workers, getFraudThreshold());
   if (flagged.length === 0) {
-    replaceRows(tbody, [emptyRow(4, 'No established workers yet.')]);
+    replaceRows(tbody, [emptyRow(4, 'No established workers below the threshold.')]);
     return;
   }
   replaceRows(
@@ -442,7 +431,7 @@ async function renderKyc() {
         td(truncateAddress(c.address), { title: c.address }),
         td(c.status || '—'),
         td(c.tier || '—'),
-        td(new Date(c.reportedAt).toLocaleString(), { className: 'muted small' }),
+        td(formatTimestamp(c.reportedAt), { className: 'muted small' }),
       ]),
     ),
   );
@@ -464,7 +453,36 @@ async function renderPayouts() {
         td(truncateAddress(p.address), { title: p.address }),
         td(`${p.amount || '—'} ${p.assetCode || ''}`),
         td(p.status || '—'),
-        td(new Date(p.reportedAt).toLocaleString(), { className: 'muted small' }),
+        td(formatTimestamp(p.reportedAt), { className: 'muted small' }),
+      ]),
+    ),
+  );
+}
+
+async function renderAuditLog() {
+  const tbody = document.getElementById('audit-body');
+  if (!tbody) return;
+  let entries;
+  try {
+    ({ entries } = await fetchAdmin('/admin/audit'));
+  } catch (err) {
+    if (err.message === 'unauthorized') throw err;
+    replaceRows(tbody, [emptyRow(5, 'Audit log unavailable — this backend does not expose GET /admin/audit yet.')]);
+    return;
+  }
+  if (!entries || entries.length === 0) {
+    replaceRows(tbody, [emptyRow(5, 'No admin actions recorded yet.')]);
+    return;
+  }
+  replaceRows(
+    tbody,
+    entries.map((e) =>
+      row([
+        td(e.at ? new Date(e.at).toLocaleString() : '—', { className: 'muted small' }),
+        td(e.actor || '—'),
+        td(e.action || '—'),
+        td(truncateAddress(e.target), { title: e.target || '' }),
+        td(e.detail === undefined ? '—' : typeof e.detail === 'string' ? e.detail : JSON.stringify(e.detail)),
       ]),
     ),
   );
@@ -481,11 +499,139 @@ const VIEWS = {
   payouts: renderPayouts,
   blockchain: renderBlockchain,
   fraud: renderFraud,
+  audit: renderAuditLog,
 };
+
+function canView(name) {
+  return allowedViews === null || allowedViews.includes(name);
+}
+
+// ---------------------------------------------------------------------
+// Role-based access. GET /admin/whoami returning { role } narrows the nav;
+// a backend without it (404) keeps single-token full access unchanged.
+// ---------------------------------------------------------------------
+
+async function loadRole() {
+  let role = null;
+  try {
+    const res = await fetch(`${BACKEND_URL}/admin/whoami`, { headers: { Authorization: `Bearer ${getToken()}` } });
+    if (res.ok) ({ role } = await res.json());
+  } catch {
+    // no role system reachable — fall through to full access
+  }
+  allowedViews = role && ROLE_VIEWS[role] ? ROLE_VIEWS[role] : null;
+  const label = document.getElementById('admin-role');
+  if (label) {
+    label.textContent = role ? `Role: ${role}` : '';
+    label.classList.toggle('hidden', !role);
+  }
+}
+
+// ---------------------------------------------------------------------
+// Layout preference: per-group order and hidden views, in localStorage.
+// No saved preference = the static default order from admin.html.
+// ---------------------------------------------------------------------
+
+function loadLayout() {
+  return parseLayout(safeGet(LAYOUT_KEY));
+}
+
+function saveLayout(layout) {
+  safeSet(LAYOUT_KEY, JSON.stringify(layout));
+}
+
+function navLinks() {
+  return [...document.querySelectorAll('.admin-nav-link[data-view]')];
+}
+
+function applyLayout() {
+  const { order, hidden } = loadLayout();
+  document.querySelectorAll('.admin-nav-group').forEach((group) => {
+    const links = [...group.querySelectorAll('.admin-nav-link[data-view]')];
+    const byView = new Map(links.map((el) => [el.dataset.view, el]));
+    const anchor = group.querySelector('a.admin-nav-link');
+    sortViews([...byView.keys()], order).forEach((view) => group.insertBefore(byView.get(view), anchor));
+  });
+  navLinks().forEach((el) => {
+    el.classList.toggle('hidden', !canView(el.dataset.view) || hidden.includes(el.dataset.view));
+  });
+}
+
+function renderCustomizePanel() {
+  const panel = document.getElementById('admin-customize-panel');
+  if (!panel) return;
+  const layout = loadLayout();
+  const links = navLinks().filter((el) => canView(el.dataset.view));
+  const rows = links.map((el) => {
+    const view = el.dataset.view;
+    const wrap = document.createElement('div');
+    wrap.className = 'admin-customize-row';
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !layout.hidden.includes(view);
+    box.addEventListener('change', () => {
+      saveLayout(toggleHidden(loadLayout(), view, box.checked));
+      applyLayout();
+    });
+    label.append(box, ` ${el.textContent}`);
+    const move = (dir) => {
+      const current = navLinks().map((l) => l.dataset.view);
+      const siblings = [...el.parentElement.querySelectorAll('.admin-nav-link[data-view]')].map((l) => l.dataset.view);
+      const moved = moveView(siblings, view, dir);
+      if (moved.every((v, i) => v === siblings[i])) return;
+      const next = loadLayout();
+      next.order = [...moved, ...current.filter((v) => !moved.includes(v))];
+      saveLayout(next);
+      applyLayout();
+      renderCustomizePanel();
+    };
+    const up = document.createElement('button');
+    up.type = 'button';
+    up.textContent = '↑';
+    up.addEventListener('click', () => move(-1));
+    const down = document.createElement('button');
+    down.type = 'button';
+    down.textContent = '↓';
+    down.addEventListener('click', () => move(1));
+    wrap.append(label, up, down);
+    return wrap;
+  });
+  const reset = document.createElement('button');
+  reset.type = 'button';
+  reset.className = 'admin-nav-customize';
+  reset.textContent = 'Reset to default';
+  reset.addEventListener('click', () => {
+    safeRemove(LAYOUT_KEY);
+    window.location.reload();
+  });
+  panel.replaceChildren(...rows, reset);
+}
+
+document.getElementById('btn-admin-customize')?.addEventListener('click', (e) => {
+  const panel = document.getElementById('admin-customize-panel');
+  if (!panel) return;
+  const open = panel.classList.toggle('hidden') === false;
+  e.currentTarget.setAttribute('aria-expanded', String(open));
+  if (open) renderCustomizePanel();
+});
+
+function firstVisibleView() {
+  return navLinks().find((el) => !el.classList.contains('hidden'))?.dataset.view || 'overview';
+}
+
+async function enterConsole() {
+  showShell();
+  await loadRole();
+  applyLayout();
+  selectView(canView('overview') && !loadLayout().hidden.includes('overview') ? 'overview' : firstVisibleView());
+}
 
 // `moveFocus` is true only for user-initiated switches (#55), so the initial
 // overview render after login doesn't yank focus away from the page start.
 async function selectView(name, moveFocus = false) {
+  // Fail closed: a role without access never triggers the view's fetches.
+  if (!canView(name)) return;
   document.querySelectorAll('.admin-nav-link[data-view]').forEach((el) => {
     const active = el.dataset.view === name;
     el.classList.toggle('active', active);
@@ -497,13 +643,41 @@ async function selectView(name, moveFocus = false) {
 
   if (!loaded.has(name)) {
     loaded.add(name);
+    clearViewLoadError(name);
     try {
-      await VIEWS[name]();
+      await VIEWS[name]?.();
     } catch (err) {
-      if (err.message !== 'unauthorized') console.error(`failed to load ${name}:`, err);
       loaded.delete(name);
+      if (err.message === 'unauthorized') return;
+      console.error(`failed to load ${name}:`, err);
+      showViewLoadError(name);
     }
   }
+}
+
+// Without this, a failed fetch leaves the view's "Loading…" placeholder up
+// forever with nothing but a console line. The retry button re-runs the load
+// (the view is no longer in `loaded`, so it refetches).
+function clearViewLoadError(name) {
+  document.querySelector(`#view-${name} .view-load-error`)?.remove();
+}
+
+function showViewLoadError(name) {
+  const section = document.getElementById(`view-${name}`);
+  if (!section) return;
+  clearViewLoadError(name);
+  const p = document.createElement('p');
+  p.className = 'view-load-error muted small';
+  p.setAttribute('role', 'alert');
+  p.append("Couldn't load this view. ");
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.textContent = 'Retry';
+  retry.addEventListener('click', () => selectView(name));
+  p.append(retry);
+  const heading = section.querySelector('h2');
+  if (heading) heading.after(p);
+  else section.prepend(p);
 }
 
 // Tab semantics (#54) with a roving tabindex (#55): Tab enters the tablist
@@ -529,28 +703,32 @@ document.getElementById('admin-login-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const token = document.getElementById('admin-token-input').value.trim();
   if (!token) return;
-  try {
-    localStorage.setItem(TOKEN_KEY, token);
-  } catch {
+  if (!setToken(token)) {
     showLogin("Couldn't save the token — browser storage is blocked or full. Allow site data and try again.");
     return;
   }
-  showShell();
-  selectView('overview');
+  enterConsole();
 });
 
 // Issue #17: this console holds a real, privileged bearer token — give it
 // an in-app way to end that session, instead of the token persisting in
-// localStorage forever with no way to clear it short of devtools.
+// browser storage forever with no way to clear it short of devtools.
+// #453: logging out also puts every view back to its pre-login markup
+// ("Loading…" rows, "—" figures), so the previous session's KYC, payout,
+// worker and treasury data doesn't stay readable in the DOM.
 document.getElementById('btn-admin-logout')?.addEventListener('click', () => {
-  localStorage.removeItem(TOKEN_KEY);
+  clearToken();
   loaded.clear(); // so a previously-loaded view is refetched, not shown stale, next login
+  restoreViews();
   showLogin();
 });
 
-if (localStorage.getItem(TOKEN_KEY)) {
-  showShell();
-  selectView('overview');
+// #454: the token lives in sessionStorage now. Clear any copy an older build
+// left in localStorage, where it would have survived browser restarts.
+safeRemove(ADMIN_TOKEN_KEY);
+
+if (getToken()) {
+  enterConsole();
 } else {
   showLogin();
 }

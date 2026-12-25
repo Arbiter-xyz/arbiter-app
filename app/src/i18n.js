@@ -1,81 +1,3 @@
-// Lightweight vanilla-JS i18n (issue #58) and RTL handling (issue #59).
-//
-// Strings live in one JSON resource file per locale under ./locales. Static
-// HTML copy is tagged with data-i18n (textContent), data-i18n-html (trusted
-// markup from our own resource files only), data-i18n-placeholder and
-// data-i18n-title attributes; dynamic strings go through t(). Pluralization
-// uses Intl.PluralRules: a message may be an object keyed by plural category
-// ({ one, other, ... }) and is selected by the `count` variable.
-import en from './locales/en.json';
-import es from './locales/es.json';
-import ar from './locales/ar.json';
-
-const LOCALES = { en, es, ar };
-const RTL_LOCALES = new Set(['ar', 'he', 'fa', 'ur']);
-const STORAGE_KEY = 'arbiter.locale';
-
-let current = detectLocale();
-
-function detectLocale() {
-  let saved = null;
-  try {
-    saved = localStorage.getItem(STORAGE_KEY);
-  } catch {
-    // storage blocked — fall through to navigator language
-  }
-  const candidates = [saved, ...(navigator.languages || [navigator.language])];
-  for (const c of candidates) {
-    const base = (c || '').toLowerCase().split('-')[0];
-    if (LOCALES[base]) return base;
-  }
-  return 'en';
-}
-
-export function getLocale() {
-  return current;
-}
-
-export function t(key, vars = {}) {
-  let msg = LOCALES[current][key] ?? en[key] ?? key;
-  if (typeof msg === 'object') {
-    const cat = new Intl.PluralRules(current).select(Number(vars.count) || 0);
-    msg = msg[cat] ?? msg.other;
-  }
-  return msg.replace(/\{(\w+)\}/g, (_, name) => (name in vars ? String(vars[name]) : `{${name}}`));
-}
-
-export function applyTranslations(root = document) {
-  for (const node of root.querySelectorAll('[data-i18n]')) node.textContent = t(node.dataset.i18n);
-  for (const node of root.querySelectorAll('[data-i18n-html]')) node.innerHTML = t(node.dataset.i18nHtml);
-  for (const node of root.querySelectorAll('[data-i18n-placeholder]')) node.placeholder = t(node.dataset.i18nPlaceholder);
-  for (const node of root.querySelectorAll('[data-i18n-title]')) node.title = t(node.dataset.i18nTitle);
-  const titleKey = document.documentElement.dataset.i18nDocTitle;
-  if (titleKey) document.title = t(titleKey);
-}
-
-export function setLocale(locale) {
-  if (!LOCALES[locale]) return;
-  current = locale;
-  try {
-    localStorage.setItem(STORAGE_KEY, locale);
-  } catch {
-    // non-persistent — still applies for this page view
-  }
-  document.documentElement.lang = locale;
-  document.documentElement.dir = RTL_LOCALES.has(locale) ? 'rtl' : 'ltr';
-  applyTranslations();
-  document.dispatchEvent(new CustomEvent('localechange', { detail: { locale } }));
-}
-
-// Wires the <select id="locale-picker"> present on translated pages and
-// applies the detected locale on load.
-export function initI18n() {
-  const picker = document.getElementById('locale-picker');
-  if (picker) {
-    picker.value = current;
-    picker.addEventListener('change', () => setLocale(picker.value));
-  }
-  setLocale(current);
 /**
  * Minimal i18n runtime for the worker console / dashboard (issue #8).
  *
@@ -93,6 +15,7 @@ export function initI18n() {
  */
 import en from './i18n/en.js';
 import ar from './i18n/ar.js';
+import { safeGet } from './storage.js';
 
 const CATALOGS = { en, ar };
 // RTL is intentionally broader than CATALOGS: he/fa/ur are forward-looking
@@ -103,6 +26,7 @@ const CATALOGS = { en, ar };
 // i18n.test.js for a regression lock on this behavior.
 const RTL = new Set(['ar', 'he', 'fa', 'ur']);
 const STORAGE_KEY = 'arbiter_locale';
+const DISPLAY_PRECISION_KEY = 'arbiter:usdc-display-precision';
 
 function detectLocale() {
   try {
@@ -121,10 +45,22 @@ export const availableLocales = () => Object.keys(CATALOGS);
 
 /** t('key', {n: 3}) — `{name}` placeholders are interpolated; if the
  * message is an object keyed by plural category, `n` selects the form. */
+/** Selects a CLDR plural category for `n` in `loc`, falling back to an
+ * English-style rule when Intl.PluralRules is unavailable. */
+export function selectPluralCategory(n, loc = locale) {
+  const value = n ?? 0;
+  try {
+    if (typeof Intl !== 'undefined' && typeof Intl.PluralRules === 'function') {
+      return new Intl.PluralRules(loc).select(value);
+    }
+  } catch {}
+  return value === 1 ? 'one' : 'other';
+}
+
 export function t(key, vars = {}) {
   let msg = CATALOGS[locale][key] ?? en[key] ?? key;
   if (msg && typeof msg === 'object') {
-    const cat = new Intl.PluralRules(locale).select(vars.n ?? 0);
+    const cat = selectPluralCategory(vars.n, locale);
     msg = msg[cat] ?? msg.other;
   }
   return String(msg).replace(/\{(\w+)\}/g, (_, k) =>
@@ -137,10 +73,13 @@ export function formatNumber(n, opts) {
 }
 
 /** USDC isn't an ISO-4217 code, so Intl's currency style can't be used;
- * format the amount with 2–7 fraction digits (Stellar's precision) and
- * place the code per the catalog's `usdc` pattern. */
+ * use the display-only precision preference and the catalog's `usdc` pattern. */
 export function formatUsdc(amount) {
-  const value = formatNumber(Number(amount) || 0, { minimumFractionDigits: 2, maximumFractionDigits: 7 });
+  // #671: a missing or unreadable amount is not a zero balance.
+  const n = amount === null || amount === undefined || amount === '' ? NaN : Number(amount);
+  if (!Number.isFinite(n)) return t('amount.unknown');
+  const precision = safeGet(DISPLAY_PRECISION_KEY) === '7' ? 7 : 2;
+  const value = formatNumber(n, { minimumFractionDigits: precision, maximumFractionDigits: precision });
   return t('usdc', { amount: value });
 }
 
@@ -161,10 +100,21 @@ export function applyTranslations(root = document) {
       node.setAttribute(attr.trim(), t(key.trim()));
     }
   }
+  // #674/#675: copy with inline markup (<strong>, <code>). Only catalog
+  // strings are rendered this way, never user or backend data. Keys missing
+  // from the catalog leave the original markup in place.
+  for (const node of root.querySelectorAll('[data-i18n-html]')) {
+    const key = node.dataset.i18nHtml;
+    const msg = CATALOGS[locale]?.[key] ?? en[key];
+    if (typeof msg === 'string') node.innerHTML = msg;
+  }
 }
 
 const listeners = new Set();
-export const onLocaleChange = (fn) => listeners.add(fn);
+export const onLocaleChange = (fn) => {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+};
 
 export function setLocale(next) {
   if (!CATALOGS[next]) return;

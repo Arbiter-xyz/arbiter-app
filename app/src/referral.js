@@ -8,7 +8,7 @@
 // readable by the referring worker's own session — no public surface.
 // Rewards are reputational only (a visible count); no USDC reward.
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { BACKEND_URL } from './config.js';
 const STORAGE_KEY = 'arbiter.referralCode';
 const CODE_RE = /^[A-Za-z0-9_-]{4,32}$/;
 
@@ -49,14 +49,16 @@ async function backendFetch(path, init = {}) {
 
 // Copies the referral link, falling back to a manual selection when the
 // Clipboard API is unavailable or rejects (e.g. insecure context, denied
-// permission). Exported so the failure path can be unit-tested directly.
-export async function copyReferralLink(input, stats) {
+// permission). Returns the status message so the caller can write it through
+// its own sequence-guarded setter (issue #736). Exported so the failure path
+// can be unit-tested directly.
+export async function copyReferralLink(input) {
   try {
     await navigator.clipboard.writeText(input.value);
-    stats.textContent = 'Link copied to clipboard.';
+    return 'Link copied to clipboard.';
   } catch {
     input.select();
-    stats.textContent = 'Copy failed — link selected, press Ctrl/Cmd+C to copy.';
+    return 'Copy failed — link selected, press Ctrl/Cmd+C to copy.';
   }
 }
 
@@ -69,16 +71,28 @@ export function initReferralPanel() {
   if (!btn || !input || !stats) return;
 
   let session = null;
+  // Monotonic sequence for stats writes: refreshStats() and the click handler
+  // both write stats.textContent, so a stale async response must not clobber
+  // a newer message (issue #278).
+  let statsSeq = 0;
+
+  function setStats(text) {
+    statsSeq += 1;
+    stats.textContent = text;
+  }
 
   async function refreshStats() {
     if (!session) return;
+    const seq = ++statsSeq;
     try {
       const { referees = [], counts = {} } = await backendFetch(
         `/workers/${session.address}/referrals?token=${encodeURIComponent(session.token)}`,
       );
+      if (seq !== statsSeq) return;
       const { qualified = 0, pending = 0 } = counts;
       stats.textContent = `${referees.length} referred · ${qualified} reached established status · ${pending} pending`;
     } catch {
+      if (seq !== statsSeq) return;
       stats.textContent = '';
     }
   }
@@ -100,9 +114,9 @@ export function initReferralPanel() {
       });
       input.value = referralLink(code);
       input.classList.remove('hidden');
-      await copyReferralLink(input, stats);
+      setStats(await copyReferralLink(input));
     } catch (err) {
-      stats.textContent = `Could not create referral link: ${err.message}`;
+      setStats(`Could not create referral link: ${err.message}`);
     } finally {
       btn.disabled = false;
     }

@@ -1,4 +1,17 @@
-import { toggleUsdcDisplayPrecision } from './units.js';
+import { t, onLocaleChange } from './i18n.js';
+import { toggleUsdcDisplayPrecision, getUsdcDisplayPrecision } from './units.js';
+
+/**
+ * Render the USDC precision toggle button label from the current stored
+ * precision. Called on click and whenever the locale changes so a language
+ * switch keeps the translated label instead of resetting to markup defaults.
+ */
+export function renderPrecisionToggle() {
+  const precision = getUsdcDisplayPrecision();
+  document.querySelectorAll('[data-usdc-precision-toggle]').forEach((button) => {
+    button.textContent = t('dash.precisionLabel', { n: precision });
+  });
+}
 
 // A full page reload here would silently discard any unsaved state the user
 // has elsewhere on the page (an in-progress question, a stake amount typed
@@ -8,9 +21,13 @@ import { toggleUsdcDisplayPrecision } from './units.js';
 document.querySelectorAll('[data-usdc-precision-toggle]').forEach((button) => {
   button.addEventListener('click', () => {
     const precision = toggleUsdcDisplayPrecision();
-    button.textContent = `${precision}-decimal USDC`;
+    renderPrecisionToggle();
     window.dispatchEvent(new CustomEvent('arbiter:usdc-precision-changed', { detail: { precision } }));
   });
+});
+
+onLocaleChange(() => {
+  renderPrecisionToggle();
 });
 
 /**

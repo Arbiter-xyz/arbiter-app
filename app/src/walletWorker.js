@@ -38,7 +38,9 @@
  * than silently downgrading to an exportable key.
  */
 import { Keypair, StrKey, TransactionBuilder } from '@stellar/stellar-sdk';
+import { assertTxMatchesPurpose } from './txPurpose.js';
 
+const CONTRACT_ID = import.meta.env.VITE_ORACLE_CONTRACT_ID || '';
 const DB = 'arbiter-wallet';
 const STORE = 'keys';
 const PKCS8_ED25519_PREFIX = Uint8Array.from([
@@ -48,17 +50,33 @@ const PKCS8_ED25519_PREFIX = Uint8Array.from([
 let rec = null; // { address, state, wrapKey?, iv?, ct?, signKey? }
 let keypair = null; // only while pending-backup, or on browsers without WebCrypto Ed25519
 
-function idb(mode, fn) {
+// Memoize the open() promise so repeated load/save/wipe calls reuse a single
+// connection instead of leaking one per RPC (issue #512). A single long-lived
+// connection also avoids blocking future onupgradeneeded version bumps.
+let dbPromise = null;
+function openDb() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const open = indexedDB.open(DB, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore(STORE);
+      open.onerror = () => {
+        dbPromise = null;
+        reject(open.error);
+      };
+      open.onsuccess = () => resolve(open.result);
+    });
+  }
+  return dbPromise;
+}
+
+async function idb(mode, fn) {
+  const db = await openDb();
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open(DB, 1);
-    open.onupgradeneeded = () => open.result.createObjectStore(STORE);
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      const tx = open.result.transaction(STORE, mode);
-      const req = fn(tx.objectStore(STORE));
-      tx.oncomplete = () => resolve(req?.result);
-      tx.onerror = () => reject(tx.error);
-    };
+    const tx = db.transaction(STORE, mode);
+    const req = fn(tx.objectStore(STORE));
+    tx.oncomplete = () => resolve(req?.result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 const load = () => idb('readonly', (s) => s.get('wallet'));
@@ -119,8 +137,11 @@ async function lock() {
   return { state: rec.state };
 }
 
-async function sign({ xdr, networkPassphrase }) {
+async function sign({ xdr, networkPassphrase, purpose }) {
   const tx = TransactionBuilder.fromXDR(xdr, networkPassphrase);
+  // Issue #601: the XDR comes from the backend, so refuse anything whose
+  // operations don't match what this caller says the transaction is for.
+  assertTxMatchesPurpose(tx, { purpose, address: rec.address, contractId: CONTRACT_ID });
   if (rec.state === 'locked') {
     const sig = new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, rec.signKey, tx.hash()));
     tx.addSignature(rec.address, btoa(String.fromCharCode(...sig)));

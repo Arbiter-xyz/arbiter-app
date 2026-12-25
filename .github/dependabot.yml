@@ -1,0 +1,59 @@
+version: 2
+updates:
+  # Stellar SDK packages are grouped so SDK bumps land in one PR.
+  # Listed first so these take precedence over the minor/patch group below.
+  - package-ecosystem: npm
+    directory: /app
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      stellar:
+        patterns:
+          - "@stellar/*"
+          - "@creit.tech/*"
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: npm
+    directory: /demo-agent
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      stellar:
+        patterns:
+          - "@stellar/*"
+          - "@creit.tech/*"
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: npm
+    directory: /mobile
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      stellar:
+        patterns:
+          - "@stellar/*"
+          - "@creit.tech/*"
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
