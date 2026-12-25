@@ -6,6 +6,11 @@
   "nav.admin": "← الإدارة",
   "connect.wallet": "ربط المحفظة",
   "connect.quick": "بدء سريع (بدون إضافة)",
+  "connect.wrongNetwork": "محفظتك على {actual} — حوِّلها إلى {expected} وأعِد الاتصال.",
+  "network.public": "الشبكة العامة",
+  "network.testnet": "شبكة الاختبار",
+  "network.futurenet": "شبكة المستقبل",
+  "network.other": "شبكة أخرى",
   "connect.note": "ينشئ البدء السريع محفظة في هذا المتصفح — غير احتجازية (أنت وحدك تملك المفتاح، ويُحفظ محليًا بدلًا من إضافة)، دون إعداد ودون الحاجة إلى XLM.",
   "log.heading": "سجل النشاط",
 

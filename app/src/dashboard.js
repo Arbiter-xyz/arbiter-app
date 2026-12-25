@@ -1,5 +1,5 @@
 import { openSecureLocalWallet } from './localWallet.js';
-import { createWalletKit, wireConnectButtons } from './wallet.js';
+import { clearConnectAlert, createWalletKit, wireConnectButtons } from './wallet.js';
 import { subscribeQuestionStatus } from './statusChannel.js';
 import { initI18n, onLocaleChange, t, formatUsdc, formatNumber, formatSeconds } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
@@ -124,6 +124,7 @@ wireConnectButtons({
   kit,
   connectButton: el.btnConnect,
   quickStartButton: null,
+  alertContainer: headerEl,
   onActivated: activate,
   onError: log,
 });
@@ -141,6 +142,7 @@ el.btnQuickStart.addEventListener('click', async () => {
 });
 
 async function activate(wallet, address, opts = {}) {
+  clearConnectAlert(headerEl || el.btnConnect?.parentElement);
   const walletId = typeof opts === 'string' ? opts : opts?.walletId || null;
   state.activeWallet = wallet;
   const existing = state.identities.get(address);

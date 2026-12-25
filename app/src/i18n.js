@@ -88,7 +88,8 @@ export function formatSeconds(s) {
   return new Intl.NumberFormat(locale, { style: 'unit', unit: 'second', unitDisplay: 'narrow' }).format(s);
 }
 
-export function applyTranslations(root = document) {
+export function applyTranslations(root = typeof document !== 'undefined' ? document : null) {
+  if (!root || typeof document === 'undefined' || !document.documentElement || typeof root.querySelectorAll !== 'function') return;
   document.documentElement.lang = locale;
   document.documentElement.dir = isRtl() ? 'rtl' : 'ltr';
   for (const node of root.querySelectorAll('[data-i18n]')) {

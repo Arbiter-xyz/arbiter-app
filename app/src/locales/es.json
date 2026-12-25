@@ -6,6 +6,11 @@
   "nav.admin": "Administración →",
   "connect.wallet": "Conectar billetera",
   "connect.quick": "Inicio rápido (sin extensión)",
+  "connect.wrongNetwork": "Tu billetera está en {actual} — cámbiala a {expected} y vuelve a conectar.",
+  "network.public": "Public Network",
+  "network.testnet": "Testnet",
+  "network.futurenet": "Futurenet",
+  "network.other": "otra red",
   "connect.note": "El inicio rápido genera una billetera en este navegador — sin custodia (solo tú tienes la clave, se guarda localmente en lugar de en una extensión), sin configuración y sin necesidad de XLM.",
   "log.heading": "Registro de actividad",
 

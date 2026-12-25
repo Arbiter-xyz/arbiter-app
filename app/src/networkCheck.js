@@ -1,18 +1,19 @@
 // #679: catch a wallet that's set to the wrong Stellar network at connect
 // time, instead of failing later at the session challenge or first stake.
 import { Networks } from '@stellar/stellar-sdk';
+import { t } from './i18n.js';
 
 /** The network every signature in this app is made for (#434 makes it configurable). */
 export const EXPECTED_NETWORK_PASSPHRASE =
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_NETWORK_PASSPHRASE) || Networks.TESTNET;
 
-const NAMES = {
-  [Networks.PUBLIC]: 'Public Network',
-  [Networks.TESTNET]: 'Testnet',
-  [Networks.FUTURENET]: 'Futurenet',
+const NAME_KEYS = {
+  [Networks.PUBLIC]: 'network.public',
+  [Networks.TESTNET]: 'network.testnet',
+  [Networks.FUTURENET]: 'network.futurenet',
 };
 
-export const networkName = (passphrase) => NAMES[passphrase] || 'another network';
+export const networkName = (passphrase) => t(NAME_KEYS[passphrase] || 'network.other');
 
 /**
  * Message to show when `actual` differs from `expected`, or null when they
@@ -20,7 +21,7 @@ export const networkName = (passphrase) => NAMES[passphrase] || 'another network
  */
 export function networkMismatchMessage(actual, expected = EXPECTED_NETWORK_PASSPHRASE) {
   if (!actual || actual === expected) return null;
-  return `Your wallet is on ${networkName(actual)} — switch it to ${networkName(expected)} and reconnect.`;
+  return t('connect.wrongNetwork', { actual: networkName(actual), expected: networkName(expected) });
 }
 
 /**

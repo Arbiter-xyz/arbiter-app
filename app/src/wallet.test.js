@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Networks } from '@stellar/stellar-sdk';
+import { getLocale, setLocale } from './i18n.js';
 import { openSecureLocalWallet } from './localWallet.js';
-import { wireConnectButtons } from './wallet.js';
+import { clearConnectAlert, wireConnectButtons } from './wallet.js';
 
 vi.mock('./localWallet.js', () => ({
   openSecureLocalWallet: vi.fn(),
@@ -132,5 +134,53 @@ describe('wireConnectButtons (#616)', () => {
 
     await expect(state.connectButton.click()).resolves.toBeUndefined();
     expect(state.connectButton.disabled).toBe(false);
+  });
+});
+
+function fakeContainer() {
+  const children = [];
+  return {
+    children,
+    append(el) {
+      el.remove = () => { const i = children.indexOf(el); if (i >= 0) children.splice(i, 1); };
+      children.push(el);
+    },
+    querySelector(sel) {
+      return sel === '.connect-network-alert' ? children.find((c) => c.className?.includes('connect-network-alert')) || null : null;
+    },
+  };
+}
+
+describe('wrong-network alert container, Arabic translation, and clearing (#738)', () => {
+  it('mounts role=alert in alertContainer, translates to Arabic, and clears on connect or quick-start', async () => {
+    vi.stubGlobal('document', { createElement: () => ({ attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }) });
+    const prev = getLocale();
+    try {
+      const hiddenParent = fakeContainer();
+      const visibleHeader = fakeContainer();
+      const connectButton = { ...fakeButton(), parentElement: hiddenParent };
+      const quickStartButton = fakeButton();
+      let network = Networks.PUBLIC;
+      const kit = { authModal: vi.fn().mockResolvedValue({ address: 'G-SECOND' }), getNetwork: vi.fn(async () => ({ networkPassphrase: network })) };
+      const onActivated = vi.fn();
+      wireConnectButtons({ kit, connectButton, quickStartButton, alertContainer: visibleHeader, onActivated });
+      await connectButton.click();
+      expect(hiddenParent.children).toHaveLength(0);
+      expect(visibleHeader.children[0].attrs.role).toBe('alert');
+      expect(visibleHeader.children[0].textContent).toContain('Public Network');
+      setLocale('ar');
+      expect(visibleHeader.children[0].textContent).toContain('الشبكة العامة');
+      vi.mocked(openSecureLocalWallet).mockResolvedValue({ getAddress: vi.fn().mockResolvedValue({ address: 'G-QUICK' }) });
+      await quickStartButton.click();
+      expect(visibleHeader.children).toHaveLength(0);
+      await connectButton.click();
+      expect(visibleHeader.children).toHaveLength(1);
+      clearConnectAlert(visibleHeader);
+      expect(visibleHeader.children).toHaveLength(0);
+      await connectButton.click();
+      network = Networks.TESTNET;
+      await connectButton.click();
+      expect(visibleHeader.children).toHaveLength(0);
+    } finally { setLocale(prev); vi.unstubAllGlobals(); }
   });
 });
