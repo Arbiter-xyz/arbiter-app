@@ -1,0 +1,45 @@
+// Shared formatting helpers for anything rendering a worker id or a match
+// ratio (issue #26). Previously hand-duplicated in leaderboard.js and
+// admin.js, which had already drifted: admin.js's copies were null/
+// undefined-safe and leaderboard.js's were not, so leaderboard.js would
+// throw on a falsy/undefined workerId or matchRatio. This module keeps the
+// more defensive (admin.js) behavior as the one implementation.
+
+export function truncateAddress(id) {
+  if (!id || id.length <= 16 || !id.startsWith('G')) return id || '—';
+  return `${id.slice(0, 6)}…${id.slice(-6)}`;
+}
+
+export function formatRatio(ratio) {
+  return ratio === null || ratio === undefined ? '—' : `${(ratio * 100).toFixed(1)}%`;
+}
+
+// Public profile URL for a worker (issue #86).
+export function workerProfileUrl(id) {
+  return `/worker.html?address=${encodeURIComponent(id)}`;
+}
+
+// Formats a USDC amount (in whole units) for display, e.g. 1234.5 -> "1,234.50".
+// Null/undefined-safe so balance lines render even when a value is missing.
+//
+// Leaderboard stake/activity values arrive as whole-unit numbers, so this
+// whole-unit, null-safe formatter is appropriate for this helper.
+// Exported here so consumers (leaderboard.js, admin.js) can import it instead
+// of referencing an undefined global (issue #235).
+export function formatUsdc(amount) {
+  if (amount === null || amount === undefined || Number.isNaN(Number(amount))) {
+    return '—';
+  }
+  return Number(amount).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+// Renders a labeled balance figure for the admin Treasury tab. Wraps
+// formatUsdc with an optional label so each balance line (platform, fiat
+// pool, etc.) shows a formatted amount instead of throwing.
+export function balanceFigure(amount, label) {
+  const figure = formatUsdc(amount);
+  return label ? `${label}: ${figure}` : figure;
+}

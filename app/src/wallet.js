@@ -1,20 +1,20 @@
-import {
-  StellarWalletsKit,
-  WalletNetwork,
-  FreighterModule,
-  LobstrModule,
-  xBullModule,
-  HanaModule,
-  AlbedoModule,
-  HotWalletModule,
-  LedgerModule,
-} from '@creit.tech/stellar-wallets-kit';
-import { createOrLoadLocalWallet } from './localWallet.js';
+import { StellarWalletsKit, Networks } from '@creit.tech/stellar-wallets-kit';
+import { FreighterModule } from '@creit.tech/stellar-wallets-kit/modules/freighter';
+import { LobstrModule } from '@creit.tech/stellar-wallets-kit/modules/lobstr';
+import { xBullModule } from '@creit.tech/stellar-wallets-kit/modules/xbull';
+import { HanaModule } from '@creit.tech/stellar-wallets-kit/modules/hana';
+import { AlbedoModule } from '@creit.tech/stellar-wallets-kit/modules/albedo';
+import { HotWalletModule } from '@creit.tech/stellar-wallets-kit/modules/hotwallet';
+import { LedgerModule } from '@creit.tech/stellar-wallets-kit/modules/ledger';
+import { openSecureLocalWallet } from './localWallet.js';
+import { networkMismatchMessage, walletNetworkPassphrase } from './networkCheck.js';
 
-// Shared wallet-connect setup, originally duplicated between the worker
-// console and the buyer dashboard (issue #19) — now the single connect flow
-// for the unified role-aware shell (issue #34). Keeping one copy here means
-// a future adapter add/remove or a busy-guard fix can't silently drift.
+// Shared wallet-connect setup for the worker console (main.js) and the buyer
+// dashboard (dashboard.js) — see issue #19. Both pages need the exact same
+// StellarWalletsKit module list and the same connect/quick-start button
+// wiring; keeping one copy here means a future adapter add/remove or a
+// busy-guard fix can't silently drift between the two pages the way the two
+// hand-copied versions already had.
 
 // Hand-picked, not allowAllModules(): explicit about which wallets we
 // support (matching the original spec's list) rather than automatically
@@ -31,11 +31,16 @@ import { createOrLoadLocalWallet } from './localWallet.js';
 // app. Before merging, re-run round 5's audit process: grep the built
 // bundle for `trezor`/`protobuf` and run `npm audit --audit-level=high`,
 // confirming the critical/high count stays at zero.
+//
+// stellar-wallets-kit v2 (issue #200) is a static singleton: init() once and
+// hand back the class itself, which exposes the same setWallet/getAddress/
+// signTransaction surface the rest of the app already calls on `kit`.
 export function createWalletKit() {
-  return new StellarWalletsKit({
-    network: WalletNetwork.TESTNET,
+  StellarWalletsKit.init({
+    network: Networks.TESTNET,
     modules: [new FreighterModule(), new LobstrModule(), new xBullModule(), new HanaModule(), new AlbedoModule(), new HotWalletModule(), new LedgerModule()],
   });
+  return StellarWalletsKit;
 }
 
 /**
@@ -48,62 +53,74 @@ export function createWalletKit() {
  * and only re-enabled once activation settles (success or failure).
  *
  * `onActivated(wallet, address, { quickStart })` is awaited once a wallet is
- * selected (extension) or created (quick-start) — `quickStart` is a hook
- * callers can use to differ on quick-start-only behavior (e.g. showing a
- * backup/reveal panel for the local wallet).
+ * selected (extension) or created (quick-start) — `quickStart` is the hook
+ * the two pages need to differ on (main.js shows its backup/reveal panel
+ * only for the local quick-start wallet; dashboard.js has no such panel and
+ * can ignore the flag).
  *
  * `onError(message)` receives a human-readable failure message (connect
  * cancelled/failed, quick start failed, or `onActivated` itself throwing) —
  * typically the page's own `log()` function.
  */
-export function wireConnectButtons({ kit, connectButton, quickStartButton, onActivated, onError }) {
+// #679: blocking inline message next to the connect button, shared by both
+// pages (no page markup needed). An empty message clears it.
+function showConnectAlert(connectButton, message) {
+  if (!connectButton?.parentElement) return;
+  let alertEl = connectButton.parentElement.querySelector('.connect-network-alert');
+  if (!message) {
+    alertEl?.remove();
+    return;
+  }
+  if (!alertEl) {
+    alertEl = document.createElement('p');
+    alertEl.className = 'connect-network-alert warning small';
+    alertEl.setAttribute('role', 'alert');
+    connectButton.insertAdjacentElement('afterend', alertEl);
+  }
+  alertEl.textContent = message;
+}
+
+export function wireConnectButtons({ kit, connectButton, quickStartButton, onActivated, onError, onNetworkMismatch }) {
   function setBusy(busy) {
-    connectButton.disabled = busy;
-    quickStartButton.disabled = busy;
+    if (connectButton) connectButton.disabled = busy;
+    if (quickStartButton) quickStartButton.disabled = busy;
   }
 
   connectButton.addEventListener('click', async () => {
     setBusy(true);
     try {
-      await kit.openModal({
-        onWalletSelected: async (option) => {
-          kit.setWallet(option.id);
-          const { address } = await kit.getAddress();
-          await onActivated(kit, address, { quickStart: false });
-          setBusy(false);
-        },
-        onClosed: (err) => {
-          setBusy(false);
-          if (err) onError?.(`Wallet selection closed: ${err.message}`);
-        },
-      });
+      // v2's authModal() selects the wallet and resolves with its address,
+      // rejecting if the user closes the modal.
+      const { address } = await kit.authModal();
+      // #679: stop before activating a wallet that's on the wrong network.
+      const mismatch = networkMismatchMessage(await walletNetworkPassphrase(kit));
+      if (mismatch) {
+        showConnectAlert(connectButton, mismatch);
+        onError?.(mismatch);
+        onNetworkMismatch?.(mismatch);
+        return;
+      }
+      showConnectAlert(connectButton, '');
+      await onActivated(kit, address, { quickStart: false });
     } catch (err) {
-      setBusy(false);
       onError?.(`Wallet connect failed: ${err.message}`);
+    } finally {
+      setBusy(false);
     }
   });
 
-  quickStartButton.addEventListener('click', async () => {
-    setBusy(true);
-    try {
-      // Issue #29: the quick-start secret is now encrypted at rest, keyed
-      // by a PIN entered once per session — never persisted itself, held
-      // only for the duration of this call and inside the returned
-      // wallet's closure. Use the same PIN every time on this browser.
-      const pin = window.prompt(
-        'Quick-start wallet PIN/passphrase\n\nProtects your key at rest in this browser. Never sent anywhere, never stored — use the same PIN every time you connect on this device.',
-      );
-      if (pin === null) {
-        setBusy(false); // user cancelled the prompt
-        return;
+  if (quickStartButton) {
+    quickStartButton.addEventListener('click', async () => {
+      setBusy(true);
+      try {
+        const localWallet = await openSecureLocalWallet();
+        const { address } = await localWallet.getAddress();
+        await onActivated(localWallet, address, { quickStart: true });
+        setBusy(false);
+      } catch (err) {
+        setBusy(false);
+        onError?.(`Quick start failed: ${err.message}`);
       }
-      const localWallet = await createOrLoadLocalWallet(pin);
-      const { address } = await localWallet.getAddress();
-      await onActivated(localWallet, address, { quickStart: true });
-      setBusy(false);
-    } catch (err) {
-      setBusy(false);
-      onError?.(`Quick start failed: ${err.message}`);
-    }
-  });
+    });
+  }
 }

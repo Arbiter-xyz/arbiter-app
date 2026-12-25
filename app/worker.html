@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' %%CSP_SCRIPT_ORIGINS%%; connect-src 'self' %%CSP_ORIGINS%%; img-src 'self' data: %%CSP_ORIGINS%%; style-src 'self' 'unsafe-inline'; worker-src 'self'; object-src 'none'; base-uri 'none'" />
+    <title>Arbiter — Worker Profile</title>
+    <meta property="og:title" content="Arbiter — Worker Profile" />
+    <meta property="og:description" content="A worker's public Arbiter track record: rank, match ratio, and on-chain stake." />
+    <meta property="og:image" content="/og/leaderboard.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="/og/leaderboard.png" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/theme.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to main content</a>
+    <main id="main" tabindex="-1" class="app">
+      <header>
+        <h1>Arbiter <span class="tag">worker profile</span></h1>
+        <p class="sub">
+          Public track record — the same data the leaderboard shows, for one worker.
+          <a href="/leaderboard.html">← Leaderboard</a>
+        </p>
+      </header>
+
+      <section class="panel">
+        <h2 id="profile-address">Loading…</h2>
+        <p class="muted small" id="profile-status"></p>
+        <table class="leaderboard-table">
+          <caption class="sr-only">Worker profile</caption>
+          <tbody>
+            <tr><th scope="row">Rank</th><td id="profile-rank">—</td></tr>
+            <tr><th scope="row">Match ratio</th><td id="profile-ratio">—</td></tr>
+            <tr><th scope="row">Answers</th><td id="profile-answers">—</td></tr>
+            <tr><th scope="row">Stake (verifiable on-chain)</th><td id="profile-stake">—</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+
+    <script type="module" src="/src/a11y.js"></script>
+    <script type="module" src="/src/worker.js"></script>
+    <script type="module" src="/src/referral.js"></script>
+  </body>
+</html>

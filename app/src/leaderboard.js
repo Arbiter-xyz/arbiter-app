@@ -1,13 +1,15 @@
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { truncateAddress, formatRatio, workerProfileUrl } from './format.js';
+// Deliberately using i18n.js's formatUsdc (not units.js's): this is a
+// user-facing display surface, and i18n.js's implementation is the
+// locale-aware formatter intended for rendered output. units.js's
+// variant is for on-chain/base-unit math. See the dx issue tracking the
+// three divergent formatUsdc implementations.
+import { formatUsdc } from './i18n.js';
+import { initA11yControls } from './a11yControls.js';
 
-function truncateAddress(id) {
-  if (id.length <= 16 || !id.startsWith('G')) return id;
-  return `${id.slice(0, 6)}…${id.slice(-6)}`;
-}
+initA11yControls(); // #685
 
-function formatRatio(ratio) {
-  return ratio === null ? '—' : `${(ratio * 100).toFixed(1)}%`;
-}
+import { BACKEND_URL } from './config.js';
 
 // Built with createElement/textContent, not innerHTML — workerId is
 // whatever a caller passed as GET /app/events's ?worker= param (no auth
@@ -23,7 +25,11 @@ function renderRow(row, rank) {
 
   const idCell = document.createElement('td');
   idCell.title = row.workerId;
-  idCell.textContent = truncateAddress(row.workerId);
+  // Link to the worker's public profile page (issue #86).
+  const link = document.createElement('a');
+  link.href = workerProfileUrl(row.workerId);
+  link.textContent = truncateAddress(row.workerId);
+  idCell.appendChild(link);
 
   const ratioCell = document.createElement('td');
   const ratioSpan = document.createElement('span');
@@ -35,7 +41,7 @@ function renderRow(row, rank) {
   totalCell.textContent = row.totalAnswers;
 
   const stakeCell = document.createElement('td');
-  stakeCell.textContent = `${row.stake} USDC`;
+  stakeCell.textContent = formatUsdc(row.stake);
 
   tr.append(rankCell, idCell, ratioCell, totalCell, stakeCell);
   return tr;
@@ -43,6 +49,7 @@ function renderRow(row, rank) {
 
 async function loadLeaderboard() {
   const tbody = document.getElementById('leaderboard-body');
+  if (!tbody) return;
   tbody.innerHTML = '<tr><td colspan="5" class="muted small">Loading…</td></tr>';
 
   try {
@@ -58,8 +65,19 @@ async function loadLeaderboard() {
     tbody.innerHTML = '';
     leaderboard.forEach((row, i) => tbody.appendChild(renderRow(row, i + 1)));
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="5" class="muted small">Failed to load: ${err.message}</td></tr>`;
+    // #463: the message can quote response text, so it's set as text, never HTML.
+    tbody.replaceChildren(messageRow(`Failed to load: ${err.message}`));
   }
+}
+
+function messageRow(text) {
+  const tr = document.createElement('tr');
+  const td = document.createElement('td');
+  td.colSpan = 5;
+  td.className = 'muted small';
+  td.textContent = text;
+  tr.appendChild(td);
+  return tr;
 }
 
 // Public, unauthenticated activity feed (issue #78). Consumes the
@@ -79,7 +97,7 @@ function renderActivityItem(event) {
 
   const detail = document.createElement('span');
   detail.className = 'muted small';
-  detail.textContent = `${event.category} · tier ${event.tier} · ${event.amount} USDC`;
+  detail.textContent = `${event.category} · tier ${event.tier} · ${formatUsdc(event.amount)}`;
 
   li.append(outcome, ' ', detail);
   return li;
@@ -118,6 +136,50 @@ function initActivityFeed() {
   };
 }
 
-document.getElementById('btn-refresh').addEventListener('click', loadLeaderboard);
-loadLeaderboard();
-initActivityFeed();
+// Public route view for the unified app shell (#143). Renders the
+// leaderboard and activity feed for any visitor — no session or wallet
+// required, matching the previous standalone leaderboard.html. The
+// shell mounts this view into its own container, so the DOM ids below
+// are looked up lazily at mount time rather than at module load.
+export function mountLeaderboard(root) {
+  root.innerHTML = `
+    <section class="leaderboard-view">
+      <header class="leaderboard-header">
+        <h1>Leaderboard</h1>
+        <button id="btn-refresh" type="button">Refresh</button>
+      </header>
+      <table class="leaderboard-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Worker</th>
+            <th>Match ratio</th>
+            <th>Answers</th>
+            <th>Stake</th>
+          </tr>
+        </thead>
+        <tbody id="leaderboard-body"></tbody>
+      </table>
+      <section class="activity-section">
+        <h2>Recent settlements</h2>
+        <ul id="activity-feed" class="activity-feed"></ul>
+      </section>
+    </section>
+  `;
+
+  const refreshBtn = root.querySelector('#btn-refresh');
+  if (refreshBtn) refreshBtn.addEventListener('click', loadLeaderboard);
+
+  loadLeaderboard();
+  initActivityFeed();
+}
+
+// #461: the standalone leaderboard.html already has the table in its markup
+// and nothing calls mountLeaderboard there, so start it here. In the app
+// shell the table doesn't exist until mountLeaderboard creates it, so this
+// does nothing on import.
+if (typeof document !== 'undefined' && document.getElementById('leaderboard-body')) {
+  document.getElementById('btn-refresh')?.addEventListener('click', loadLeaderboard);
+  loadLeaderboard();
+  initActivityFeed();
+}

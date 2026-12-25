@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' %%CSP_SCRIPT_ORIGINS%%; connect-src 'self' %%CSP_ORIGINS%%; img-src 'self' data: %%CSP_ORIGINS%%; style-src 'self' 'unsafe-inline'; worker-src 'self'; object-src 'none'; base-uri 'none'" />
+  <title>Dropzone demo</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; }
+    .drop-zone {
+      border: 2px dashed #888;
+      border-radius: 8px;
+      padding: 2rem;
+      text-align: center;
+      color: #555;
+      transition: border-color 0.15s, background-color 0.15s;
+    }
+    .drop-zone.dragover { border-color: #2b6cb0; background-color: #ebf4ff; }
+    .drop-zone.invalid { border-color: #c53030; background-color: #fff5f5; }
+    .drop-zone.valid { border-color: #2f855a; background-color: #f0fff4; }
+    #status { margin-top: 1rem; }
+    #status.error { color: #c53030; }
+    #status.ok { color: #2f855a; }
+  </style>
+</head>
+<body>
+  <h1>Dropzone demo</h1>
+  <p>Drop an image (png, jpeg, webp, gif; max 2&nbsp;MB) or click to choose one.</p>
+
+  <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Upload an image">
+    Drop image here or click to browse
+  </div>
+  <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+  <p id="status" role="status"></p>
+
+  <script type="module" src="/src/dropzone-demo.js"></script>
+</body>
+</html>

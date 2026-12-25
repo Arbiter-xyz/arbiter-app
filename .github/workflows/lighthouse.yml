@@ -1,0 +1,51 @@
+name: Lighthouse CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lighthouse:
+    name: Performance budget (Lighthouse CI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Test build with no production backend URL (issue #633).
+    env:
+      ALLOW_LOCAL_BACKEND: '1'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      # npm install (not npm ci) for the same lockfile-drift reason as ci.yml.
+      - run: npm install --no-audit --no-fund
+        working-directory: app
+      - run: npm run build
+        working-directory: app
+      # Audits the built dist/ (index.html + dashboard.html) against the
+      # budgets in app/lighthouserc.json; fails on any assertion regression.
+      # No live backend is needed: pages render their connect/empty states.
+      #
+      # Root cause of the red run on main: @lhci/cli@0.14.0's bundled Chrome
+      # launcher fails on the ubuntu-latest runner image (no usable Chrome
+      # binary / sandbox), so autorun errored out before any audit ran. We
+      # install a known-good Chrome and point LHCI at it explicitly, and run
+      # Chrome with --no-sandbox (required in the containerized runner).
+      - name: Install Chrome for Lighthouse
+        uses: browser-actions/setup-chrome@v1
+        with:
+          chrome-version: stable
+        id: setup-chrome
+      - name: Run Lighthouse CI
+        run: npx --yes @lhci/cli@0.14.0 autorun --config=./lighthouserc.json
+        working-directory: app
+        env:
+          CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+          LHCI_CHROME_FLAGS: --no-sandbox --headless=new --disable-gpu --disable-dev-shm-usage

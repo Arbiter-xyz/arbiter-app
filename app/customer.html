@@ -3,67 +3,130 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Arbiter — API Customer Dashboard</title>
+    <meta name="robots" content="noindex" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' %%CSP_SCRIPT_ORIGINS%%; connect-src 'self' %%CSP_ORIGINS%%; img-src 'self' data: %%CSP_ORIGINS%%; style-src 'self' 'unsafe-inline'; worker-src 'self'; object-src 'none'; base-uri 'none'" />
+    <title>Arbiter — Customer Account</title>
+    <script src="/theme-init.js"></script>
     <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/theme.js"></script>
+    <style>
+      .webhook-row {
+        flex-wrap: wrap;
+        gap: 0.5rem;
+      }
+      .webhook-row input {
+        min-width: 0;
+      }
+      .webhook-row button {
+        min-width: 24px;
+        min-height: 24px;
+      }
+      @media (max-width: 480px) {
+        .webhook-row input {
+          flex: 1 1 100%;
+        }
+      }
+    </style>
   </head>
   <body>
-    <section id="panel-login" class="panel" style="max-width: 420px; margin: 3rem auto">
-      <h2>API customer dashboard</h2>
-      <p class="muted small">Paste your Arbiter API key to see your balance, spend, and usage.</p>
-      <div class="row">
-        <input id="customer-key-input" type="password" placeholder="API key" style="flex: 1; padding: 0.5rem 0.7rem; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--fg)" />
-        <button id="btn-customer-login">Enter</button>
-      </div>
-      <p id="customer-login-status" class="muted small"></p>
-    </section>
-
-    <main id="customer-shell" class="app hidden">
+    <a class="skip-link" href="#main" data-i18n="skip">Skip to main content</a>
+    <main class="app" id="main" tabindex="-1">
       <header>
-        <h1>Arbiter <span class="tag">API customer</span></h1>
+        <h1>Arbiter <span class="tag">customer account</span></h1>
         <p class="sub">
-          <strong id="customer-account-id"></strong>
-          <button id="btn-customer-logout" class="secondary" type="button" style="margin-left: 0.75rem">Log out</button>
+          For API-key / fiat (Stripe) customers — check your prepaid balance, top up, and manage
+          webhook delivery.
+          <a href="/index.html">Worker console →</a>
+          <a href="/dashboard.html">Buyer dashboard →</a>
+          <a href="/leaderboard.html">Leaderboard →</a>
+          <a href="/admin.html">Admin →</a>
         </p>
       </header>
 
-      <section class="panel">
-        <h2>Balance</h2>
-        <strong id="customer-balance">—</strong>
-        <p class="muted small">Prepaid credit remaining on this API account.</p>
+      <section id="panel-login" class="panel">
+        <h2>Sign in</h2>
+        <p class="muted small">Paste the API key you received at checkout to continue.</p>
+        <form id="form-customer-login">
+          <label for="customer-key-input" class="sr-only">API key</label>
+          <div class="row">
+            <input
+              id="customer-key-input"
+              type="password"
+              placeholder="API key"
+              style="flex: 1; padding: 0.5rem 0.7rem; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--fg)"
+            />
+            <button id="btn-customer-login" type="submit">Enter</button>
+          </div>
+        </form>
+        <p id="customer-login-status" class="muted small" role="status" aria-live="polite"></p>
       </section>
 
-      <section class="panel">
-        <h2>Spend over time</h2>
-        <p id="spend-status" class="muted small">Loading…</p>
-        <ul id="spend-list" class="spend-list"></ul>
-      </section>
-
-      <section class="panel">
-        <h2>Success rate</h2>
-        <p id="success-status" class="muted small">Loading…</p>
-        <div class="dashboard-stats" id="success-stats" style="display: none">
+      <section id="panel-account" class="panel hidden">
+        <div class="row">
           <div>
-            <div class="muted small">Resolved</div>
-            <strong id="success-resolved">0</strong>
+            <div class="muted small">Account</div>
+            <strong id="account-id"></strong>
           </div>
-          <div>
-            <div class="muted small">Refunded</div>
-            <strong id="success-refunded">0</strong>
-          </div>
-          <div>
-            <div class="muted small">Success rate</div>
-            <strong id="success-rate">—</strong>
-          </div>
+          <button id="btn-customer-logout" class="secondary" type="button">Sign out</button>
         </div>
+
+        <div class="row" style="margin-top: 0.75rem">
+          <div>
+            <div class="muted small">Credit balance</div>
+            <strong id="credit-balance">— USDC</strong>
+            <div class="muted small" id="credit-balance-stroops"></div>
+          </div>
+          <button id="btn-top-up">Top up</button>
+        </div>
+
+        <section id="panel-rotate-key" class="panel" style="margin-top: 1.25rem">
+          <h2>API key</h2>
+          <p class="muted small">
+            Leaked or lost your key? Rotate it to get a new one. The current key stops working
+            immediately.
+          </p>
+          <button id="btn-rotate-key" class="secondary" type="button">Rotate key</button>
+          <p id="rotate-key-status" class="muted small" role="status" aria-live="polite"></p>
+          <div id="rotated-key-row" class="row" hidden>
+            <label for="rotated-key-input" class="sr-only">New API key</label>
+            <input id="rotated-key-input" type="text" readonly aria-label="New API key" style="flex: 1; padding: 0.5rem 0.7rem; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--fg)" />
+            <button id="btn-rotated-key-copy" class="secondary" type="button">Copy key</button>
+          </div>
+          <p id="rotated-key-copy-status" class="muted small" role="status" aria-live="polite"></p>
+        </section>
+
+        <section id="panel-webhook" class="panel" style="margin-top: 1.25rem">
+          <h2>Webhook</h2>
+          <p class="muted small">
+            Register a URL and Arbiter calls it when a dispatched question settles, instead of you
+            polling for status.
+          </p>
+          <form id="form-webhook">
+            <label for="webhook-url-input" class="sr-only">Webhook URL</label>
+            <div class="row webhook-row">
+              <input
+                id="webhook-url-input"
+                type="url"
+                placeholder="https://example.com/webhooks/arbiter"
+                style="flex: 1; padding: 0.5rem 0.7rem; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--fg)"
+              />
+              <button id="btn-webhook-save" type="submit">Save</button>
+              <button id="btn-webhook-delete" class="secondary" type="button">Remove</button>
+            </div>
+          </form>
+          <p id="webhook-status" class="muted small" role="status" aria-live="polite"></p>
+          <div id="webhook-secret-row" class="row webhook-row" hidden>
+            <label for="webhook-secret" class="sr-only">Webhook signing secret</label>
+            <input id="webhook-secret" type="text" readonly aria-label="Webhook signing secret" style="flex: 1; padding: 0.5rem 0.7rem; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--fg)" />
+            <button id="btn-webhook-secret-copy" class="secondary" type="button">Copy secret</button>
+          </div>
+          <p id="webhook-secret-copy-status" class="muted small" role="status" aria-live="polite"></p>
+        </section>
       </section>
 
       <section class="panel">
-        <h2>Spend by category</h2>
-        <p id="category-status" class="muted small">Loading…</p>
-        <table class="leaderboard-table" id="category-table" style="display: none">
-          <thead><tr><th>Category</th><th>Questions</th><th>Spend</th></tr></thead>
-          <tbody id="category-body"></tbody>
-        </table>
+        <h2>Activity log</h2>
+        <ul id="log"></ul>
       </section>
     </main>
 

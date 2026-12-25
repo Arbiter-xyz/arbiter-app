@@ -1,4 +1,4 @@
-import { Keypair, TransactionBuilder, Networks } from '@stellar/stellar-sdk';
+import { Keypair, StrKey, TransactionBuilder, Networks } from '@stellar/stellar-sdk';
 
 /**
  * A locally-generated, browser-held keypair as an alternative to installing
@@ -191,6 +191,15 @@ export function recoverKeypairFromShares(shares) {
   return Keypair.fromSecret(combineShares(shares));
 }
 
+/**
+ * The same keypair is also reused by the Chrome/Firefox extension worker
+ * console (issue #91): the extension background service worker has no
+ * `localStorage`, so it passes `chrome.storage.local` (or any async
+ * get/set/remove store) as `storage` and gets the identical
+ * {getAddress, signTransaction} shape. The secret is still never sent to
+ * the backend — only the signed challenge/response is.
+ */
+
 /** Resolves the storage backend: the default browser `localStorage` for the
  * web app, or an injected async store (e.g. `chrome.storage.local`) for the
  * extension service worker. */
@@ -211,99 +220,26 @@ export function clearLocalWallet(storage) {
   resolveStorage(storage).removeItem(STORAGE_KEY);
 }
 
-// --- At-rest encryption for the quick-start secret (issue #29) -------------
-//
-// Previously the raw Stellar secret was written straight to storage, in the
-// clear — disclosed as a known tradeoff in this module's original comment,
-// but one worth narrowing rather than accepting outright. Now it's wrapped
-// with AES-GCM, keyed by a PIN/passphrase the user enters once per session
-// (held only in `cachedSecret`/in-memory here — the PIN itself is never
-// stored anywhere, including here, past the synchronous call that derives
-// the key from it).
-//
-// This raises the bar meaningfully against casual localStorage scraping — a
-// stolen browser-profile backup, or a non-JS-executing extension/malware
-// that only reads storage. It does NOT defend against a same-origin XSS
-// with full JS execution, which could intercept the plaintext secret at
-// unlock time regardless (the PIN would be typed into the same compromised
-// page). That's a different, explicit non-goal here — see the CSP issue,
-// Arbiter-xyz/arbiter-backend#42 — not something silently implied as fixed.
-const ENCRYPTED_PREFIX = 'arbiter-enc-v1:';
-const PBKDF2_ITERATIONS = 250_000;
-
-async function deriveAesKey(pin, saltBytes) {
-  const baseKey = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt: saltBytes, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
-    baseKey,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt'],
-  );
-}
-
-async function encryptSecretWithPin(secret, pin) {
-  const salt = randomBytes(16);
-  const iv = randomBytes(12);
-  const key = await deriveAesKey(pin, salt);
-  const ciphertext = new Uint8Array(
-    await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(secret)),
-  );
-  return `${ENCRYPTED_PREFIX}${bytesToHex(salt)}.${bytesToHex(iv)}.${bytesToHex(ciphertext)}`;
-}
-
-async function decryptSecretWithPin(stored, pin) {
-  const [saltHex, ivHex, ciphertextHex] = stored.slice(ENCRYPTED_PREFIX.length).split('.');
-  const key = await deriveAesKey(pin, hexToBytes(saltHex));
-  try {
-    const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: hexToBytes(ivHex) }, key, hexToBytes(ciphertextHex));
-    return new TextDecoder().decode(plaintext);
-  } catch {
-    throw new Error('incorrect PIN, or the stored wallet data is corrupted');
-  }
-}
-
-// In-memory only for the lifetime of this page — never written to storage.
-// Lets getLocalWalletSecret() (the backup/reveal panel) return the
-// plaintext without re-prompting for the PIN on every reveal/copy click.
-let cachedSecret = null;
-
 /** Returns the raw secret for a one-time "back this up somewhere safe"
  * reveal — this wallet holds real staked USDC and accrued earnings, and
  * there is no recovery path if localStorage is cleared (browser reset,
- * private browsing, different device) or the PIN is forgotten (there is no
- * "forgot PIN" recovery — that's the whole point of it not being stored).
- * Never logged, never sent to the backend — only ever read back out for the
- * user to copy themselves. Returns null until the wallet has been unlocked
- * once this session via createOrLoadLocalWallet(). */
-export function getLocalWalletSecret() {
-  return cachedSecret;
+ * private browsing, different device). Never logged, never sent to the
+ * backend — only ever read back out for the user to copy themselves. */
+export function getLocalWalletSecret(storage) {
+  return resolveStorage(storage).getItem(STORAGE_KEY);
 }
 
 /** Returns an object matching the same {getAddress, signTransaction} shape
  * as StellarWalletsKit, so the rest of the app doesn't need to know which
- * wallet is active. `pin` protects the secret at rest (issue #29) — the
- * same PIN must be supplied on every call for a given browser/storage, or
- * decryption fails. Pass `storage` (e.g. `chrome.storage.local`) to reuse
+ * wallet is active. Pass `storage` (e.g. `chrome.storage.local`) to reuse
  * the same keypair from the extension background service worker. */
-export async function createOrLoadLocalWallet(pin, storage) {
-  if (!pin) throw new Error('a PIN/passphrase is required to unlock or create the quick-start wallet');
+export function createOrLoadLocalWallet(storage) {
   const store = resolveStorage(storage);
-  const stored = store.getItem(STORAGE_KEY);
-  let secret;
-  if (!stored) {
+  let secret = store.getItem(STORAGE_KEY);
+  if (!secret) {
     secret = Keypair.random().secret();
-    store.setItem(STORAGE_KEY, await encryptSecretWithPin(secret, pin));
-  } else if (stored.startsWith(ENCRYPTED_PREFIX)) {
-    secret = await decryptSecretWithPin(stored, pin);
-  } else {
-    // Pre-existing plaintext wallet from before at-rest encryption was
-    // added — migrate it to encrypted storage transparently on next
-    // unlock, rather than leaving it silently exposed forever.
-    secret = stored;
-    store.setItem(STORAGE_KEY, await encryptSecretWithPin(secret, pin));
+    store.setItem(STORAGE_KEY, secret);
   }
-  cachedSecret = secret;
   const keypair = Keypair.fromSecret(secret);
 
   return {
@@ -359,6 +295,39 @@ export class LedgerAuthEntryUnsupportedError extends Error {
   }
 }
 
+// USB vendor id assigned to Ledger SAS.
+export const LEDGER_USB_VENDOR_ID = 0x2c97;
+
+// The device (or a getPublicKey override) may return a G... address or the
+// raw 32-byte ed25519 key. Raw bytes used to be hex-encoded and passed to
+// Keypair.fromPublicKey, which only accepts a StrKey and so always threw.
+function ledgerKeypair(publicKey) {
+  if (typeof publicKey === 'string') return Keypair.fromPublicKey(publicKey);
+  const bytes = Buffer.from(publicKey || []);
+  if (bytes.length !== 32) throw new Error(`Ledger returned a ${bytes.length}-byte public key; expected 32.`);
+  return Keypair.fromPublicKey(StrKey.encodeEd25519PublicKey(bytes));
+}
+
+/**
+ * Wording for the log line shown after the user confirms their backup.
+ * #260: "locked-fallback" (no WebCrypto Ed25519) keeps the seed encrypted
+ * in the worker, which is weaker than "locked", so it must not be described
+ * as non-exportable.
+ */
+export function lockedExportMessage(state) {
+  if (state === 'locked') {
+    return 'Backup confirmed — the quick-start key is now locked in this browser and can no longer be exported.';
+  }
+  if (state === 'locked-fallback') {
+    return (
+      'Backup confirmed — export is now disabled, but this browser has no WebCrypto Ed25519 support, ' +
+      'so the key stays encrypted inside the wallet worker instead of becoming non-extractable. ' +
+      'Code that compromises this page could still recover it. Use an extension or hardware wallet for larger balances.'
+    );
+  }
+  return `Backup confirmed, but the quick-start key could not be locked (state: ${state ?? 'unknown'}).`;
+}
+
 /**
  * Build a wallet object backed by a real Ledger device.
  *
@@ -387,6 +356,13 @@ export function createLedgerWallet(opts = {}) {
 
   if (!transport || typeof transport.send !== 'function') {
     throw new Error('createLedgerWallet requires an open Ledger transport');
+  }
+  // #266: WebHID/WebUSB transports expose the underlying device. When one is
+  // present it must be a Ledger; we can't prove provenance for transports
+  // that don't expose a device, so the signature check below is the backstop.
+  const device = transport.device;
+  if (device && typeof device.vendorId === 'number' && device.vendorId !== LEDGER_USB_VENDOR_ID) {
+    throw new Error('createLedgerWallet: transport device is not a Ledger');
   }
 
   // Stellar app APDU constants (see LedgerHQ/app-stellar).
@@ -451,20 +427,22 @@ export function createLedgerWallet(opts = {}) {
     id: 'ledger',
     async getAddress() {
       const { publicKey } = await devicePublicKey();
-      const keypair = Keypair.fromPublicKey(
-        typeof publicKey === 'string' ? publicKey : Buffer.from(publicKey).toString('hex')
-      );
-      return { address: keypair.publicKey() };
+      return { address: ledgerKeypair(publicKey).publicKey() };
     },
     async signTransaction(xdr, signOpts = {}) {
       const passphrase = signOpts.networkPassphrase || networkPassphrase;
       const { signature } = await deviceSignEnvelope(xdr);
       const tx = TransactionBuilder.fromXDR(xdr, passphrase);
       const { publicKey } = await devicePublicKey();
-      const keypair = Keypair.fromPublicKey(
-        typeof publicKey === 'string' ? publicKey : Buffer.from(publicKey).toString('hex')
-      );
-      tx.addSignature(keypair.publicKey(), Buffer.from(signature).toString('base64'));
+      const keypair = ledgerKeypair(publicKey);
+      const sigBytes = Buffer.from(signature);
+      // #266: whatever produced the signature (the raw transport or an
+      // injected signEnvelope override), only attach it if it really is the
+      // device key's signature over this transaction.
+      if (!keypair.verify(tx.hash(), sigBytes)) {
+        throw new Error('Ledger signature does not match the device public key; refusing to attach it.');
+      }
+      tx.addSignature(keypair.publicKey(), sigBytes.toString('base64'));
       return { signedTxXdr: tx.toXDR() };
     },
     /**
@@ -476,5 +454,71 @@ export function createLedgerWallet(opts = {}) {
     async signAuthEntry() {
       throw new LedgerAuthEntryUnsupportedError();
     },
+  };
+}
+
+// --- Hardened quick-start wallet (issue #7) --------------------------------
+//
+// The web app no longer keeps the secret in localStorage or the page heap.
+// Key material lives in a dedicated Web Worker (walletWorker.js) backed by
+// IndexedDB: encrypted under a non-extractable AES key until the user
+// confirms their backup, then converted to a non-extractable WebCrypto
+// Ed25519 key that nothing on this origin can read. The page only ever sees
+// the address and signed XDR. Still zero setup: no extension, no password.
+// Threat model: docs/security/quick-start-wallet-threat-model.md.
+
+let workerRpc = null;
+
+function getWorkerRpc() {
+  if (workerRpc) return workerRpc;
+  const worker = new Worker(new URL('./walletWorker.js', import.meta.url), { type: 'module' });
+  const pending = new Map();
+  let seq = 0;
+  worker.onmessage = ({ data }) => {
+    const p = pending.get(data.id);
+    if (!p) return;
+    pending.delete(data.id);
+    data.error ? p.reject(new Error(data.error)) : p.resolve(data.result);
+  };
+  workerRpc = (op, args) =>
+    new Promise((resolve, reject) => {
+      const id = ++seq;
+      pending.set(id, { resolve, reject });
+      worker.postMessage({ id, op, args });
+    });
+  return workerRpc;
+}
+
+/** Opens (creating on first use) the isolated quick-start wallet. A legacy
+ * plaintext secret from localStorage is migrated into the worker once and
+ * then deleted from localStorage. Returns the usual
+ * {getAddress, signTransaction} shape plus backup helpers. */
+export async function openSecureLocalWallet() {
+  const rpc = getWorkerRpc();
+  let legacySecret = null;
+  try {
+    legacySecret = localStorage.getItem(STORAGE_KEY);
+  } catch {}
+  const info = await rpc('init', { legacySecret });
+  if (legacySecret) localStorage.removeItem(STORAGE_KEY);
+
+  return {
+    id: 'local-quick-start',
+    state: info.state,
+    async getAddress() {
+      return { address: info.address };
+    },
+    async signTransaction(xdr, opts = {}) {
+      return rpc('sign', { xdr, networkPassphrase: opts.networkPassphrase, purpose: opts.purpose });
+    },
+    /** Raw secret for the one-time backup; null once export is locked. */
+    exportSecret: () => rpc('exportSecret'),
+    /** User confirmed their backup: make the key permanently non-exportable. */
+    async lockExport() {
+      const { state } = await rpc('lock');
+      this.state = state;
+      return state;
+    },
+    clear: () => rpc('clear'),
   };
 }

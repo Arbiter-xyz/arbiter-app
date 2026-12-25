@@ -6,11 +6,17 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   app:
     name: Worker console + dashboard (build + audit)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Test builds with no production backend URL (issue #633).
+    env:
+      ALLOW_LOCAL_BACKEND: '1'
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -25,6 +31,20 @@ jobs:
       # exact match and failed on it in practice; npm install tolerates it.
       - run: npm install --no-audit --no-fund
         working-directory: app
+      # Lint gate (issue #513). The ESLint config from #294 exists to catch
+      # ReferenceError-class bugs (no-undef) before runtime, but CI never ran
+      # it — which is how undefined identifiers reached main. Run it before
+      # the build so a no-undef error fails fast.
+      - name: Lint (no-undef gate)
+        run: npm run lint
+        working-directory: app
+      # DOM-reference gate (issue #643): JS must not look up ids that no HTML
+      # page defines. Starts non-blocking because the existing dead lookups
+      # (#409, #421, #425) still fail it; drop continue-on-error once they land.
+      - name: DOM reference check (ids looked up in JS vs HTML)
+        run: npm run check:dom-refs
+        working-directory: app
+        continue-on-error: true
       - run: npm run build
         working-directory: app
       # Hard, enforced bundle-size budget (issue #4). The wallet-kit chunk
@@ -35,21 +55,65 @@ jobs:
       - name: Enforce bundle-size budget
         run: node scripts/check-bundle-budget.mjs
         working-directory: app
+      - name: Unit tests (vitest)
+        run: npm test
+        working-directory: app
       # Issue #28: raw `npm audit --audit-level=high` was failing on advisories
       # rooted entirely in unused Trezor/Solana wallet-adapter dependency trees
       # (dead code — see scripts/check-audit.mjs for the verification and the
       # reasoning for filtering rather than silencing this step outright).
+      # Any other high/critical advisory still fails this step.
       - name: Dependency audit (fails on anything not confirmed unused-adapter dead code)
         run: node scripts/check-audit.mjs
         working-directory: app
+      # The step above uses --omit=dev, so devDependency findings (vite,
+      # vitest, storybook) can never surface there — yet vite actually runs
+      # (`vite dev`, `vite build`). This step audits the dev tree explicitly
+      # (issue #43). Documented exception: vite is pinned to the latest 5.x
+      # (^5.4.21); the remaining high-severity vite/esbuild advisories are only
+      # fixed in vite 6+/vitest 3+, a major upgrade tracked separately. Until
+      # then this step reports but doesn't block; drop continue-on-error once
+      # that upgrade lands.
+      - name: Dependency audit — devDependencies (vite et al.)
+        run: npm audit --omit=prod --audit-level=high
+        working-directory: app
+        continue-on-error: true
+
+  a11y:
+    name: Accessibility (axe-core, WCAG 2.1 AA, LTR + RTL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm install --no-audit --no-fund
+        working-directory: app
+      - run: npm run build
+        working-directory: app
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+        working-directory: app
+      # Serve the built app and the static landing page, then fail the build
+      # on any new WCAG 2.1 A/AA violation (issue #5).
+      - name: Run axe-core against every page
+        working-directory: app
+        run: |
+          npx vite preview --port 4173 --strictPort &
+          npx vite ../landing --port 4174 --strictPort &
+          for i in $(seq 1 30); do curl -sf http://localhost:4173 >/dev/null && curl -sf http://localhost:4174 >/dev/null && break; sleep 2; done
+          npm run a11y -- http://localhost:4173 http://localhost:4174
 
   e2e:
-    name: E2E (Playwright quick-start wallet flow)
+    name: E2E (Playwright wallet-connect smoke, stubbed backend)
     runs-on: ubuntu-latest
-    # Real testnet transactions (sponsor funding, paid question, settlement)
-    # are inherently slower than unit tests; give the suite room to retry
-    # through testnet congestion without masking real regressions.
-    timeout-minutes: 20
+    # This is a stubbed-backend smoke test: the spec intercepts every backend
+    # call with page.route, so no real testnet transactions run here. 10
+    # minutes is plenty for the browser install and the smoke suite.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -66,12 +130,9 @@ jobs:
         run: npx playwright test
         working-directory: app
         env:
-          # Point the suite at a real (or realistically faked) testnet backend.
-          # Override via repo/environment secrets when running against a live
-          # testnet; the suite falls back to its local fake backend otherwise.
+          # Optional base URL override; the suite otherwise uses its local
+          # fake backend (all backend calls are stubbed via page.route).
           E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
-          E2E_TESTNET_RPC_URL: ${{ secrets.E2E_TESTNET_RPC_URL }}
-          E2E_SPONSOR_URL: ${{ secrets.E2E_SPONSOR_URL }}
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -79,6 +140,43 @@ jobs:
           name: playwright-report
           path: app/playwright-report/
           retention-days: 7
+
+  visual:
+    name: Visual regression (Playwright screenshots)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm install --no-audit --no-fund
+        working-directory: app
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+        working-directory: app
+      # Pre-flight: fail with an explicit "missing visual baseline: <path>"
+      # message when a spec's expected PNG isn't committed, instead of a bare
+      # toHaveScreenshot diff failure (issue #731).
+      - name: Check visual baselines are committed
+        run: npm run check:visual-baselines
+        working-directory: app
+      # Fails on any unintended pixel diff against committed baselines.
+      # See visual/README.md "Visual regression" for the approval workflow.
+      - name: Run visual regression suite
+        run: npm run visual
+        working-directory: app
+      - name: Upload visual diff report
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-diff-report
+          path: |
+            app/playwright-report-visual/
+            app/test-results/
+          retention-days: 14
 
   demo-agent:
     name: Demo scripts (syntax check + audit)
