@@ -1,4 +1,6 @@
-import { BACKEND_URL } from './config.js';
+const DEFAULT_BACKEND_URL =
+  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_BACKEND_URL) ||
+  'http://localhost:4000';
 const POLL_MS = 30_000;
 const TIMEOUT_MS = 8_000;
 // A reachable backend that takes this long to answer is reported as
@@ -11,86 +13,140 @@ const STATES = {
   down: "Can't reach backend",
 };
 
-function setState(state, detail) {
-  const indicator = document.getElementById('status-indicator');
-  indicator.className = `status-indicator status-${state}`;
-  document.getElementById('status-label').textContent = STATES[state];
-  document.getElementById('status-detail').textContent = detail;
-}
+export function createStatusChecker({
+  doc = document,
+  fetchFn = fetch,
+  now = () => performance.now(),
+  backendUrl = DEFAULT_BACKEND_URL,
+  timeoutMs = TIMEOUT_MS,
+  slowMs = SLOW_MS,
+} = {}) {
+  let inFlight = null;
+  let latestSeq = 0;
 
-function formatCount(n) {
-  return Number.isFinite(n) ? n.toLocaleString() : '—';
-}
-
-function renderStats(stats) {
-  document.getElementById('stat-resolved').textContent = formatCount(stats.totalResolved);
-  document.getElementById('stat-refunded').textContent = formatCount(stats.totalRefunded);
-  document.getElementById('stat-workers').textContent = formatCount(stats.onlineWorkers);
-  document.getElementById('status-stats').hidden = false;
-}
-
-// State is derived only from this live check, the same honest way
-// landing/script.js's trustLive does it: on failure we say so, and hide
-// the numbers rather than leaving stale ones looking current.
-async function checkStatus() {
-  const checkedAt = new Date().toLocaleTimeString();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  const started = performance.now();
-
-  try {
-    const res = await fetch(`${BACKEND_URL}/stats`, { signal: controller.signal });
-    const elapsed = Math.round(performance.now() - started);
-
-    if (!res.ok) {
-      document.getElementById('status-stats').hidden = true;
-      setState('degraded', `Backend responded with HTTP ${res.status} (checked ${checkedAt}).`);
-      return;
+  function setBusy(busy) {
+    const indicator = doc.getElementById('status-indicator');
+    if (indicator) {
+      indicator.setAttribute('aria-busy', busy ? 'true' : 'false');
     }
-
-    renderStats(await res.json());
-    if (elapsed > SLOW_MS) {
-      setState('degraded', `Backend is slow to respond: ${elapsed} ms (checked ${checkedAt}).`);
-    } else {
-      setState('up', `Backend responded in ${elapsed} ms (checked ${checkedAt}).`);
+    const refreshBtn = doc.getElementById('btn-refresh');
+    if (refreshBtn) {
+      refreshBtn.disabled = busy;
     }
-  } catch (err) {
-    document.getElementById('status-stats').hidden = true;
-    const reason = err.name === 'AbortError' ? `no response within ${TIMEOUT_MS / 1000}s` : err.message;
-    setState('down', `Could not reach ${BACKEND_URL}: ${reason} (checked ${checkedAt}).`);
-  } finally {
-    clearTimeout(timer);
   }
+
+  function setState(state, detail) {
+    const indicator = doc.getElementById('status-indicator');
+    indicator.className = `status-indicator status-${state}`;
+    doc.getElementById('status-label').textContent = STATES[state];
+    doc.getElementById('status-detail').textContent = detail;
+  }
+
+  function formatCount(n) {
+    return Number.isFinite(n) ? n.toLocaleString() : '—';
+  }
+
+  function renderStats(stats) {
+    doc.getElementById('stat-resolved').textContent = formatCount(stats.totalResolved);
+    doc.getElementById('stat-refunded').textContent = formatCount(stats.totalRefunded);
+    doc.getElementById('stat-workers').textContent = formatCount(stats.onlineWorkers);
+    doc.getElementById('status-stats').hidden = false;
+  }
+
+  // State is derived only from this live check, the same honest way
+  // landing/script.js's trustLive does it: on failure we say so, and hide
+  // the numbers rather than leaving stale ones looking current.
+  function checkStatus() {
+    if (inFlight) return inFlight;
+
+    const seq = ++latestSeq;
+    const checkedAt = new Date().toLocaleTimeString();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const started = now();
+
+    setBusy(true);
+
+    const run = (async () => {
+      try {
+        const res = await fetchFn(`${backendUrl}/stats`, { signal: controller.signal });
+        if (seq !== latestSeq) return;
+        const elapsed = Math.round(now() - started);
+
+        if (!res.ok) {
+          doc.getElementById('status-stats').hidden = true;
+          setState('degraded', `Backend responded with HTTP ${res.status} (checked ${checkedAt}).`);
+          return;
+        }
+
+        const stats = await res.json();
+        if (seq !== latestSeq) return;
+
+        renderStats(stats);
+        if (elapsed > slowMs) {
+          setState('degraded', `Backend is slow to respond: ${elapsed} ms (checked ${checkedAt}).`);
+        } else {
+          setState('up', `Backend responded in ${elapsed} ms (checked ${checkedAt}).`);
+        }
+      } catch (err) {
+        if (seq !== latestSeq) return;
+        doc.getElementById('status-stats').hidden = true;
+        const reason = err.name === 'AbortError' ? `no response within ${TIMEOUT_MS / 1000}s` : err.message;
+        setState('down', `Could not reach ${backendUrl}: ${reason} (checked ${checkedAt}).`);
+      } finally {
+        clearTimeout(timer);
+        if (inFlight === run) {
+          inFlight = null;
+          setBusy(false);
+        }
+      }
+    })();
+
+    inFlight = run;
+    return run;
+  }
+
+  return {
+    checkStatus,
+    invalidate: () => {
+      latestSeq += 1;
+      inFlight = null;
+    },
+  };
 }
 
-// Polling only while the tab is visible: a hidden tab has no one reading
-// the status, so the interval is paused to avoid pointless network/CPU
-// churn. On return we check immediately so the displayed state is fresh
-// rather than up to POLL_MS stale.
-let pollTimer = null;
+if (typeof document !== 'undefined') {
+  const { checkStatus } = createStatusChecker();
 
-function startPolling() {
-  if (pollTimer !== null) return;
-  pollTimer = setInterval(checkStatus, POLL_MS);
-}
+  // Polling only while the tab is visible: a hidden tab has no one reading
+  // the status, so the interval is paused to avoid pointless network/CPU
+  // churn. On return we check immediately so the displayed state is fresh
+  // rather than up to POLL_MS stale.
+  let pollTimer = null;
 
-function stopPolling() {
-  if (pollTimer === null) return;
-  clearInterval(pollTimer);
-  pollTimer = null;
-}
+  function startPolling() {
+    if (pollTimer !== null) return;
+    pollTimer = setInterval(checkStatus, POLL_MS);
+  }
 
-document.getElementById('btn-refresh').addEventListener('click', checkStatus);
-checkStatus();
-if (document.visibilityState === 'visible') {
-  startPolling();
-}
+  function stopPolling() {
+    if (pollTimer === null) return;
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
 
-document.addEventListener('visibilitychange', () => {
+  document.getElementById('btn-refresh').addEventListener('click', checkStatus);
+  checkStatus();
   if (document.visibilityState === 'visible') {
-    checkStatus();
     startPolling();
-  } else {
-    stopPolling();
   }
-});
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkStatus();
+      startPolling();
+    } else {
+      stopPolling();
+    }
+  });
+}
